@@ -32,6 +32,11 @@
  * @typedef {'extension' | `extension:${string}` | 'page'} SenderKind
  */
 
+/**
+ * What `gate` is told about the message it may hold.
+ * @typedef {{ type: string, kind: string, sender: unknown, msg?: unknown }} GateInfo
+ */
+
 /** @type {Rule} */
 const NO_RULE = Object.freeze({});
 
@@ -45,18 +50,38 @@ const fail = (label, groups) => {
     if (parts.length) throw new Error(`Boundary ${label}: ${parts.join("; ")}`);
 };
 
+// A sender kind in `from` or `trusted`: 'any', 'page', 'extension' or
+// 'extension:<name>', where <name> is letters, digits, '_', '-' or '.'.
+const KIND = /^(any|page|extension(:[\w.-]+)?)$/;
+
 /**
  * Declare one message boundary: the wire values it accepts and, optionally,
  * one rule per value. Rule objects are kept by reference (not copied, frozen
  * or mutated), so `rule(type)` returns the caller's own row.
  *
+ * Pass `rules` as a function returning the table (recommended): it is called
+ * once here, and lets a bundler drop an unused boundary marked `@__PURE__`
+ * even when the table uses computed keys such as `[MSG.SAVE]`, which it would
+ * otherwise keep as possible side effects. A plain object also works.
+ *
+ * Every `from` entry and `trusted` must be a sender kind: `'any'`, `'page'`,
+ * `'extension'` or `'extension:<name>'` (`<name>` is letters, digits, `_`,
+ * `-` or `.`; `trusted` cannot be `'any'`). When `pages` is given (page names,
+ * or the `{ name: path }` map passed to `classifySender`), every
+ * `'extension:<name>'` must name one of them.
+ *
  * @param {string} label  Used only in error messages.
  * @param {Record<string, string> | readonly string[]} names  Wire values, as an array or a `{ KEY: 'wire' }` map.
- * @param {{ rules?: Record<string, Rule>, trusted?: string }} [options]
+ * @param {{
+ *   rules?: Record<string, Rule> | (() => Record<string, Rule>),
+ *   trusted?: string,
+ *   pages?: readonly string[] | Record<string, string>,
+ * }} [options]
  * @returns {Boundary}
  */
 export function defineBoundary(label, names, options = {}) {
-    const { rules, trusted } = options;
+    const { trusted, pages } = options;
+    const rules = typeof options.rules === "function" ? options.rules() : options.rules;
     if (!names || typeof names !== "object") throw new TypeError(`Boundary ${label}: names must be an array or an object`);
     const types = Object.freeze([...(Array.isArray(names) ? names : Object.values(names))]);
 
@@ -83,6 +108,25 @@ export function defineBoundary(label, names, options = {}) {
             map.set(k, row);
         }
     }
+
+    // Sender kinds. `trusted: 'any'` never matched anything, so it is refused.
+    const listed = pages && (Array.isArray(pages) ? pages : Object.keys(pages));
+    /** @type {string[]} */
+    const badKind = [];
+    /** @type {string[]} */
+    const badPage = [];
+    /** @param {unknown} f @param {string} where @param {boolean} [no] */
+    const kind = (f, where, no) => {
+        const at = `${String(f)} (${where})`;
+        if (no || typeof f !== "string" || !KIND.test(f)) badKind.push(at);
+        else if (listed && f.startsWith("extension:") && !listed.includes(f.slice(10))) badPage.push(at);
+    };
+    if (trusted != null) kind(trusted, "trusted", trusted === "any");
+    for (const [t, row] of map) for (const f of [row.from ?? []].flat()) kind(f, t);
+    fail(label, [
+        ["bad sender kind", badKind],
+        ["unlisted page", badPage],
+    ]);
 
     return Object.freeze({
         label,
@@ -179,11 +223,16 @@ const refusal = (code, error, type) => ({ ok: false, error, info: { code, type }
  * refusal that goes through `middleware` should carry its code in `info`,
  * like the guard's own; HermesHandler moves other keys there and warns.
  *
+ * `classify` is returned as given, so a plain listener can ask what kind a
+ * sender is through the same function the guard uses.
+ *
+ * @template {{ ok: false }} [G=Refusal]
  * @param {Boundary} boundary
  * @param {(sender: unknown) => string | null} classify
- * @param {{ gate?: (rule: Rule, info: { type: string, kind: string, sender: unknown, msg?: unknown }) => object | null | undefined }} [options]
+ * @param {{ gate?: (rule: Rule, info: GateInfo) => G | null | undefined }} [options]
  * @returns {{
- *   check(type: string, sender: unknown, msg?: unknown): Refusal | object | null,
+ *   check(type: string, sender: unknown, msg?: unknown): Refusal | G | null,
+ *   classify(sender: unknown): string | null,
  *   middleware(msg: any, ctx: { sender?: unknown }, next: () => Promise<any>): Promise<any>,
  * }}
  */
@@ -209,6 +258,7 @@ export function createGuard(boundary, classify, options = {}) {
     };
     return {
         check,
+        classify,
         middleware: async (msg, ctx, next) => check(msg.type, ctx.sender, msg) ?? next(),
     };
 }

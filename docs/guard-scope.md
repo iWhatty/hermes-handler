@@ -1,8 +1,12 @@
 # Scope: `hermes-handler/guard`
 
-The guard is in the unpublished 1.2.0 candidate. WebRadar, SpellBolt, and
-Helios completed their supported browser pilots. Consumer adoption is a
-separate step.
+The guard was published in 1.2.0 (2026-11-21). WebRadar, SpellBolt, and
+Helios completed their supported browser pilots. The WebRadar migration then
+led to 1.3.0: rules as a function so unused boundaries tree-shake, start-up
+validation of sender kinds with an optional `pages` list, `classify` returned
+from `createGuard`, and typed gate refusals (see CHANGELOG). Consumer adoption
+is a separate step. The rest of this document is the original scope and the
+1.2.0 handoff record.
 
 ## Candidate verification and browser handoff
 

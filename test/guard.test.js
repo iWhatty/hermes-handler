@@ -466,3 +466,110 @@ describe("createGuard with a real HermesHandler", () => {
         await expect(hermes.dispatch(msg, CONTENT)).resolves.toMatchObject({ info: { code: "SENDER_REFUSED" } });
     });
 });
+
+describe("defineBoundary rules as a function", () => {
+    it("calls the thunk once and uses its table like the object form", () => {
+        const M = Object.freeze({ A: "a", B: "b" });
+        const thunk = vi.fn(() => ({ [M.A]: { from: "page" }, [M.B]: {} }));
+        const b = defineBoundary("B", M, { rules: thunk });
+        const o = defineBoundary("B", M, { rules: { [M.A]: { from: "page" }, [M.B]: {} } });
+
+        expect(thunk).toHaveBeenCalledTimes(1);
+        for (const x of [b, o]) {
+            expect(x.allows("a", "page")).toBe(true);
+            expect(x.allows("a", "extension")).toBe(false);
+            expect(x.rule("b")).toEqual({});
+        }
+    });
+
+    it("checks a thunk's table like an object", () => {
+        expect(() => defineBoundary("B", ["a", "b"], { rules: () => ({ a: {}, c: {} }) })).toThrow(
+            "Boundary B: no rule for: b; rule for undeclared: c"
+        );
+    });
+});
+
+describe("defineBoundary sender kinds", () => {
+    it.each([["any"], ["page"], ["extension"], ["extension:popup"], ["extension:side-panel_2.v1"]])(
+        "accepts %s in from and trusted",
+        (kind) => {
+            expect(() => defineBoundary("B", ["a"], { rules: { a: { from: kind } } })).not.toThrow();
+            if (kind !== "any") expect(() => defineBoundary("B", ["a"], { trusted: kind })).not.toThrow();
+        }
+    );
+
+    it.each([
+        ["pages"], ["extension:popups:x"], ["extension:"], ["Extension"], ["extensions"], ["page "], [""],
+        ["extension:pop up"], [1], [true], [{}], [[["page"]]],
+    ])("refuses a malformed kind: %j", (kind) => {
+        expect(() => defineBoundary("B", ["a"], { rules: { a: { from: /** @type {any} */ (kind) } } })).toThrow(
+            /Boundary B: bad sender kind: .* \(a\)/
+        );
+        expect(() => defineBoundary("B", ["a"], { rules: { a: { from: ["page", /** @type {any} */ (kind)] } } })).toThrow(
+            /bad sender kind/
+        );
+    });
+
+    it("refuses trusted: 'any', which never matched", () => {
+        expect(() => defineBoundary("B", ["a"], { trusted: "any" })).toThrow("Boundary B: bad sender kind: any (trusted)");
+    });
+
+    it.each([[null], [undefined]])("skips a %s from or trusted", (v) => {
+        const b = defineBoundary("B", ["a"], { rules: { a: { from: /** @type {any} */ (v) } }, trusted: /** @type {any} */ (v) });
+        expect(b.allows("a", "page")).toBe(true);
+    });
+
+    it("names every bad entry and its type in one error", () => {
+        expect(() =>
+            defineBoundary("worker", ["ping", "save"], {
+                rules: { ping: { from: "pages" }, save: { from: ["extension:popup", "extension:popups:x", "extensions"] } },
+                trusted: "extension:",
+            })
+        ).toThrow("Boundary worker: bad sender kind: extension: (trusted), pages (ping), extension:popups:x (save), extensions (save)");
+    });
+
+    it("checks only syntax when pages is not given", () => {
+        expect(() => defineBoundary("B", ["a"], { rules: { a: { from: "extension:anything" } } })).not.toThrow();
+    });
+
+    it.each([
+        ["an array", ["popup", "options"]],
+        ["a classifySender map", { popup: "/popup.html", options: "/options.html" }],
+    ])("with pages as %s, every extension:<name> must be listed", (_label, pages) => {
+        expect(() =>
+            defineBoundary("B", ["a", "b"], {
+                rules: { a: { from: ["extension:popup", "extension", "page", "any"] }, b: { from: "extension:options" } },
+                trusted: "extension:popup",
+                pages,
+            })
+        ).not.toThrow();
+        expect(() =>
+            defineBoundary("B", ["a", "b"], {
+                rules: { a: { from: "extension:popups" }, b: { from: ["pages", "extension:optons"] } },
+                trusted: "extension:sidebar",
+                pages,
+            })
+        ).toThrow(
+            "Boundary B: bad sender kind: pages (b); unlisted page: extension:sidebar (trusted), extension:popups (a), extension:optons (b)"
+        );
+    });
+
+    it("does not take an array index as a page name", () => {
+        expect(() => defineBoundary("B", ["a"], { rules: { a: { from: "extension:0" } }, pages: ["popup"] })).toThrow(/unlisted page/);
+    });
+
+    it("does not confuse a message named trusted with the trusted option", () => {
+        expect(() => defineBoundary("B", ["trusted"], { rules: { trusted: { from: "any" } } })).not.toThrow();
+    });
+});
+
+describe("createGuard classify", () => {
+    it("returns the classifier it was given", () => {
+        const guard = createGuard(defineBoundary("B", ["a"]), classify);
+
+        expect(guard.classify).toBe(classify);
+        expect(guard.classify(POPUP)).toBe("extension:popup");
+        expect(guard.classify(OPTIONS_PAGE)).toBe("extension");
+        expect(guard.classify(CONTENT)).toBe("page");
+    });
+});

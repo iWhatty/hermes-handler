@@ -11,7 +11,7 @@ import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const LIMIT_GZIP = 1300;
+const LIMIT_GZIP = 1450;
 
 /** @param {string[]} names */
 async function measure(names) {
@@ -40,5 +40,40 @@ describe("guard bundle size", () => {
         console.info("[guard size]", JSON.stringify(sizes));
         expect(sizes.defineBoundary.gzip).toBeGreaterThan(0);
         expect(sizes.all.gzip).toBeLessThanOrEqual(LIMIT_GZIP);
+    });
+});
+
+describe("guard tree-shaking", () => {
+    /** @param {string} rules */
+    async function bundleUnused(rules) {
+        const contents = `import { defineBoundary } from "./src/guard.js";
+const MSG = Object.freeze({ SAVE: "settings:save", PING: "ping" });
+const UNUSED = /* @__PURE__ */ defineBoundary("UNUSED_BOUNDARY", MSG, { rules: ${rules} });
+globalThis.__kept = 1;`;
+        const result = await build({
+            stdin: { contents, loader: "js", resolveDir: ROOT },
+            bundle: true,
+            minify: true,
+            format: "iife",
+            write: false,
+            logLevel: "silent",
+        });
+        return result.outputFiles[0].text;
+    }
+
+    const table = `{ [MSG.SAVE]: { from: ["extension:popup", "page"] }, [MSG.PING]: {} }`;
+
+    it("drops an unused pure boundary whose rules are a thunk with computed keys", async () => {
+        const code = await bundleUnused(`() => (${table})`);
+
+        expect(code).toContain("__kept");
+        expect(code).not.toContain("UNUSED_BOUNDARY");
+        expect(code).not.toContain("Boundary ");
+    });
+
+    it("still accepts the object form, which a bundler keeps", async () => {
+        const code = await bundleUnused(table);
+
+        expect(code).toContain("UNUSED_BOUNDARY");
     });
 });

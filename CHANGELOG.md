@@ -2,7 +2,15 @@
 
 What changed for people using the package, per release. Entries before 1.1.0 were reconstructed from git history.
 
-## 1.2.0 — 2026-11-15 (unreleased)
+## 1.3.0 — 2026-11-21
+
+- **Behaviour change:** `defineBoundary` now throws when a `from` entry or `trusted` is not `'any'`, `'page'`, `'extension'` or `'extension:<name>'` (name: letters, digits, `_`, `-`, `.`), naming each bad entry. Such rows, for example `from: 'pages'`, never matched a sender before; `trusted: 'any'` never trusted anyone and is now refused too.
+- New `pages` option on `defineBoundary` (page names, or the `classifySender` pages map): every `'extension:<name>'` in `from` or `trusted` must name a listed page.
+- `defineBoundary` accepts `rules` as a function returning the table, so an unused boundary with computed keys can be tree-shaken. This is now the recommended form; the object form still works.
+- `createGuard` also returns `classify`, the classifier it was given.
+- `createGuard` is typed by its gate's refusal, so `check(...).error` type-checks without a cast. A gate must now be typed to return `null`, `undefined` or an object with `ok: false`; TypeScript rejects other gate return types, which already threw at runtime.
+
+## 1.2.0 — 2026-11-21
 
 - New `hermes-handler/guard` subpath with `defineBoundary`, `classifySender` and `createGuard`: declare the message names a listener accepts and which senders may send each one.
 - `defineBoundary(...).pair(handlers)` checks handlers against the declared names at start-up and applies each rule's `timeoutMs`.

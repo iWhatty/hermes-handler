@@ -200,5 +200,42 @@ if (refusal && "info" in refusal) {
     void _code;
 }
 
+// classify is handed back, so a plain listener can ask the same question.
+const _sameKind: string | null = guard.classify({});
+void _sameKind;
+
+// rules may be a thunk; pages may be a list or a classifySender map.
+defineBoundary("thunk", NAMES, {
+    rules: () => ({ [NAMES.PING]: {}, [NAMES.SAVE]: { from: "extension:popup" }, [NAMES.STREAM]: { port: true } }),
+    pages: ["popup"],
+});
+defineBoundary("map", NAMES, { pages: { popup: "/popup.html" } });
+// @ts-expect-error — rules thunk must return a table
+defineBoundary("bad", NAMES, { rules: () => 1 });
+// @ts-expect-error — pages is a list of names or a name-to-path map
+defineBoundary("bad", NAMES, { pages: "popup" });
+
+// Without a gate, check returns the guard's own Refusal.
+const plain = createGuard(WORKER, (sender) => classifySender(sender, { origin: "chrome-extension://id/" }));
+const plainRefusal = plain.check("save", {});
+if (plainRefusal) {
+    const _err: string = plainRefusal.error;
+    const _c: "UNKNOWN_TYPE" | "SENDER_REFUSED" = plainRefusal.info.code;
+    void _err; void _c;
+}
+
+// With a gate, check returns Refusal | the gate's refusal; error needs no cast.
+const gated = createGuard(WORKER, (sender) => classifySender(sender, { origin: "chrome-extension://id/" }), {
+    gate: (rule) => (rule.feature === "ai" ? { ok: false as const, error: "held", info: { code: "FEATURE_HELD" } } : null),
+});
+const gatedRefusal = gated.check("save", {});
+if (gatedRefusal) {
+    const _err: string = gatedRefusal.error;
+    const _ok: false = gatedRefusal.ok;
+    void _err; void _ok;
+}
+// @ts-expect-error — a gate refusal must have ok: false
+createGuard(WORKER, () => "page", { gate: () => ({ ok: true }) });
+
 // @ts-expect-error — classify must take a sender and return a kind or null
 createGuard(WORKER, (sender: unknown) => 1);

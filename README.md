@@ -233,24 +233,43 @@ import { defineBoundary, classifySender, createGuard } from "hermes-handler/guar
 
 const MSG = Object.freeze({ SAVE: "settings:save", PING: "ping" });
 
-const WORKER = defineBoundary("worker", MSG, {
-  rules: {
+const PAGES = { popup: "/popup.html" };
+
+const WORKER = /* @__PURE__ */ defineBoundary("worker", MSG, {
+  rules: () => ({
     [MSG.SAVE]: { from: ["extension:popup", "page"], timeoutMs: 2000 },
     [MSG.PING]: {},                              // from defaults to "any"
-  },
+  }),
+  pages: PAGES,                                  // every extension:<name> must be listed here
 });
 
 const guard = createGuard(WORKER, (sender) =>
-  classifySender(sender, { origin: chrome.runtime.getURL(""), pages: { popup: "/popup.html" } }));
+  classifySender(sender, { origin: chrome.runtime.getURL(""), pages: PAGES }));
 
 const hermes = new HermesHandler(WORKER.pair({ [MSG.SAVE]: save, [MSG.PING]: () => "pong" }));
 hermes.use(guard.middleware);
 ```
 
+- Pass `rules` as a function returning the table, as above. Bundlers keep an object with computed keys such as `[MSG.SAVE]` even when the boundary is unused, because reading `MSG.SAVE` might have side effects; the function form lets them drop it. A plain object still works.
 - `defineBoundary` throws at start-up on duplicate or empty names and when `rules` does not have exactly one row per name. `pair()` throws when a handler is missing or undeclared, and turns a rule's `timeoutMs` into a `{ handler, timeoutMs }` entry. `owns` fits the `shouldHandle` option.
-- `classifySender` returns `'extension'`, `'extension:<page>'`, `'page'` or `null`. `from: 'extension'` also accepts named pages; a `null` kind is always refused. `trusted: 'extension'` lets your own pages, named or not, send every message; it is off by default.
+- Every `from` entry and `trusted` must be `'any'`, `'page'`, `'extension'` or `'extension:<name>'`, where `<name>` is letters, digits, `_`, `-` or `.`. `defineBoundary` throws on anything else, such as `'pages'` or `'extension:popup:main'`, naming each bad entry and its message. `trusted: 'any'` is refused. With the optional `pages` option (page names, or the same `{ name: path }` map you pass to `classifySender`), every `'extension:<name>'` must name a listed page, which catches typos such as `'extension:popups'`.
+- `classifySender` returns `'extension'`, `'extension:<page>'`, `'page'` or `null`. `id` is optional: the origin already identifies your extension, and leaving `id` out avoids refusing your own pages if a browser reports `sender.id` differently from `runtime.id`. `from: 'extension'` also accepts named pages; a `null` kind is always refused. `trusted: 'extension'` lets your own pages, named or not, send every message; it is off by default.
 - Refusals are `{ ok: false, error, info: { code, type } }` with `code` `UNKNOWN_TYPE` or `SENDER_REFUSED`. An optional `gate(rule, info)` runs after both checks. It can return `null` or `undefined` to allow the message, or its own refusal with `ok: false`. Other return values throw. Put a gate refusal's code in `info` when it goes through the middleware, because `HermesHandler` moves other keys there and logs a warning.
 - The guard never reads `msg.payload` and logs nothing.
+
+Without `HermesHandler`, use `owns` and `check` in a plain listener. A refusal is an envelope, not an `Error`: read `refusal.error`, not `.message`. `guard.classify(sender)` is the classifier you passed in, for handlers that need to know whether the sender is, say, the popup.
+
+```js
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!WORKER.owns(message)) return false;       // not ours: let other listeners answer
+  const refusal = guard.check(message.type, sender);
+  if (refusal) {
+    sendResponse({ error: refusal.error });
+    return false;
+  }
+  // ... handle message; guard.classify(sender) === "extension:popup" for the popup
+});
+```
 
 ### Half-and-half: server router + tiny client
 
