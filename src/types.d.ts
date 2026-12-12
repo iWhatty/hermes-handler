@@ -159,7 +159,7 @@ export class HermesHandler<M extends HermesHandlerMap = HermesHandlerMap> {
     /** Register or overwrite a handler (bare function or config block). */
     register<K extends keyof M & string>(type: K, entry: M[K]): void;
 
-    /** Register multiple handlers at once. */
+    /** Validate all entries before adding or replacing any routes. */
     registerMany(map: Partial<M>): void;
 
     /** Remove a handler by type. */

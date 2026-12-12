@@ -110,7 +110,9 @@ describe("HermesHandler", () => {
 
         expect(hermes.calls).toEqual(["first", "boom"]);
         expect(hermes.types()).toEqual(["existing"]);
-        expect(hermes.has("custom:first")).toBe(false);
+
+        hermes.registerMany({ first: () => "first" });
+        expect(hermes.types()).toEqual(["existing", "custom:first"]);
     });
 
     it("registerMany validates before calling an overridden register", () => {

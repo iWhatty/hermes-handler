@@ -354,7 +354,8 @@ export class HermesHandler {
     }
 
     /**
-     * Register multiple handlers at once. Same per-entry shape as `register`.
+     * Validate the entire batch before adding or replacing routes.
+     * Each entry uses the same shape as `register`.
      * @param {Record<string, HermesHandlerFn | HermesHandlerConfig>} map
      * @returns {void}
      */
@@ -365,17 +366,17 @@ export class HermesHandler {
             config: normalizeHandlerEntry(type, entry),
         }));
 
+        // An override can change arbitrary routes. Give it a working copy
+        // so a failed registration can restore the entire previous map.
         if (this.register !== HermesHandler.prototype.register) {
-            const originalHandlers = this._handlers;
-            const snapshot = new Map(originalHandlers);
+            const previous = this._handlers;
+            this._handlers = new Map(previous);
             try {
                 for (const { type, entry } of entries) {
                     this.register(type, entry);
                 }
             } catch (err) {
-                if (this._handlers !== originalHandlers) this._handlers = originalHandlers;
-                originalHandlers.clear();
-                for (const [type, config] of snapshot) originalHandlers.set(type, config);
+                this._handlers = previous;
                 throw err;
             }
             return;
