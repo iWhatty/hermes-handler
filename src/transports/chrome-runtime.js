@@ -21,8 +21,8 @@
 
 /**
  * @typedef {Object} ChromeRuntimeTransportOptions
- * @property {number} [tabId]
- *   If set, messages go to `chrome.tabs.sendMessage(tabId, ...)`. Otherwise
+ * @property {number | undefined} [tabId]
+ *   If set, messages require `chrome.tabs.sendMessage(tabId, ...)`. Otherwise
  *   they go to `chrome.runtime.sendMessage(...)` (background SW or other
  *   extension contexts).
  * @property {any} [runtime]
@@ -30,6 +30,7 @@
  *   Useful for tests.
  */
 
+import { toErrorString } from "../internal/errors.js";
 import { defineTransport } from "./_base.js";
 
 /**
@@ -45,61 +46,53 @@ export function chromeRuntimeTransport(opts = {}) {
 
     /** @type {Set<(msg: any) => void>} */
     const handlers = new Set();
-    let listenerAttached = false;
-    /** @type {((msg: any) => void) | null} */
-    let attachedListener = null;
 
     /** @param {any} msg */
     const fanout = (msg) => {
-        for (const h of handlers) h(msg);
-    };
-
-    const ensureListener = () => {
-        if (listenerAttached) return;
-        attachedListener = fanout;
-        r.runtime.onMessage.addListener(attachedListener);
-        listenerAttached = true;
-    };
-
-    const detachListenerIfUnused = () => {
-        if (!listenerAttached || handlers.size > 0) return;
-        r.runtime.onMessage.removeListener(attachedListener);
-        attachedListener = null;
-        listenerAttached = false;
+        for (const handler of [...handlers]) {
+            if (handlers.has(handler)) handler(msg);
+        }
     };
 
     /** @param {any} msg */
     const send = (msg) => {
-        // sendMessage returns a Promise (Manifest V3 browser.* / chrome.* with
-        // returns-promise polyfill). For each dispatch, the response is the
-        // sendResponse callback value — we feed it into every subscribed
-        // handler so the hermes client matches by requestId.
-        /** @param {any} responseOrUndef */
-        const apply = (responseOrUndef) => {
-            if (responseOrUndef === undefined) return;
-            fanout(responseOrUndef);
+        const requestId = msg?.requestId;
+        const expectsReply = typeof requestId === "string" && requestId.length > 0;
+        /** @param {string} error */
+        const fail = (error) => {
+            if (expectsReply) fanout({ ok: false, error, info: { requestId, type: msg.type }, requestId });
         };
         /** @param {unknown} err */
-        const applyFailure = (err) => {
-            // The client can correlate only requests that supplied an id.
-            // Raw adapter sends without one should remain fire-and-forget.
-            if (typeof msg?.requestId !== "string" || msg.requestId.length === 0) return;
-            const message = err instanceof Error ? err.message : String(err);
-            fanout({
-                ok: false,
-                error: `Hermes client: send failed (${message})`,
-                info: { requestId: msg.requestId, type: msg.type },
-                requestId: msg.requestId,
-            });
+        const applyFailure = (err) => fail(`Hermes client: send failed (${toErrorString(err)})`);
+        /** @param {any} response */
+        const apply = (response) => {
+            // A sendMessage promise belongs to this request. Only onMessage
+            // can deliver broadcasts. Snapshot once so getters cannot change
+            // the correlation ID between validation and delivery.
+            if (!expectsReply) return;
+            let reply;
+            try { reply = { ...response }; } catch { /* unreadable response */ }
+            if (reply?.requestId !== requestId) {
+                fail("Hermes client: missing or mismatched runtime reply requestId");
+                return;
+            }
+            fanout(reply);
         };
         try {
-            const p = (tabId !== undefined && r.tabs && typeof r.tabs.sendMessage === "function")
-                ? r.tabs.sendMessage(tabId, msg)
-                : r.runtime.sendMessage(msg);
-            if (p && typeof p.then === "function") {
+            let response;
+            if (tabId !== undefined) {
+                const tabs = r.tabs;
+                if (typeof tabs?.sendMessage !== "function") {
+                    throw new Error("chromeRuntimeTransport: tabs.sendMessage is unavailable for tabId");
+                }
+                response = tabs.sendMessage(tabId, msg);
+            } else {
+                response = r.runtime.sendMessage(msg);
+            }
+            if (response && typeof response.then === "function") {
                 // Keep a subscriber exception from being misreported as a
                 // runtime send failure while still avoiding an unhandled chain.
-                p.then(apply, applyFailure).catch(() => {});
+                response.then(apply, applyFailure).catch(() => {});
             }
         } catch (err) {
             applyFailure(err);
@@ -108,14 +101,24 @@ export function chromeRuntimeTransport(opts = {}) {
 
     /** @param {(msg: any) => void} handler */
     const subscribe = (handler) => {
+        const first = handlers.size === 0;
         handlers.add(handler);
-        ensureListener();
+        if (first) {
+            try {
+                r.runtime.onMessage.addListener(fanout);
+            } catch (setupError) {
+                handlers.delete(handler);
+                try { r.runtime.onMessage.removeListener(fanout); } catch { /* preserve setupError */ }
+                throw setupError;
+            }
+        }
         let subscribed = true;
         return () => {
             if (!subscribed) return;
             subscribed = false;
-            handlers.delete(handler);
-            detachListenerIfUnused();
+            if (handlers.delete(handler) && handlers.size === 0) {
+                r.runtime.onMessage.removeListener(fanout);
+            }
         };
     };
 

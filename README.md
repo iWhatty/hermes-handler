@@ -78,7 +78,8 @@ Register or overwrite a handler.
 
 ### `.registerMany(map)`
 
-Register multiple handlers at once.
+Register multiple handlers at once. If any entry fails validation, the router
+keeps its previous routes and handlers.
 
 ### `.unregister(type)`
 
@@ -247,9 +248,17 @@ const WORKER = /* @__PURE__ */ defineBoundary("worker", MSG, {
 const guard = createGuard(WORKER, (sender) =>
   classifySender(sender, { origin: chrome.runtime.getURL(""), pages: PAGES }));
 
-const hermes = new HermesHandler(WORKER.pair({ [MSG.SAVE]: save, [MSG.PING]: () => "pong" }));
+const hermes = new HermesHandler(
+  WORKER.pair({ [MSG.SAVE]: save, [MSG.PING]: () => "pong" }),
+  { shouldHandle: WORKER.owns },
+);
 hermes.use(guard.middleware);
+chrome.runtime.onMessage.addListener(hermes.getListener());
 ```
+
+With `shouldHandle: WORKER.owns`, the listener leaves undeclared message types
+for other listeners. Direct `dispatch()` calls still run the guard and receive
+an `UNKNOWN_TYPE` refusal for an undeclared type.
 
 - Pass `rules` as a function returning the table, as above. Bundlers keep an object with computed keys such as `[MSG.SAVE]` even when the boundary is unused, because reading `MSG.SAVE` might have side effects; the function form lets them drop it. A plain object still works.
 - `defineBoundary` throws at start-up on duplicate or empty names and when `rules` does not have exactly one row per name. `pair()` throws when a handler is missing or undeclared, and turns a rule's `timeoutMs` into a `{ handler, timeoutMs }` entry. `owns` fits the `shouldHandle` option.
@@ -263,9 +272,9 @@ Without `HermesHandler`, use `owns` and `check` in a plain listener. A refusal i
 ```js
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!WORKER.owns(message)) return false;       // not ours: let other listeners answer
-  const refusal = guard.check(message.type, sender);
+  const refusal = guard.check(message.type, sender, message);
   if (refusal) {
-    sendResponse({ error: refusal.error });
+    sendResponse({ ...refusal, requestId: message.requestId });
     return false;
   }
   // ... handle message; guard.classify(sender) === "extension:popup" for the popup
@@ -282,29 +291,46 @@ hermes-handler has two natural sides:
 For size-sensitive contexts (page-world bundles, popups, child processes), import the client subpath instead of the class:
 
 ```js
-// page-world / popup / inline-injected bundle
+// Client running in an iframe
 import { createHermesClient } from "hermes-handler/client";
 
+const PARENT_ORIGIN = "https://parent.example";
 const dispatch = createHermesClient({
-  send:      (msg) => window.parent.postMessage(msg, "*"),
+  send: (msg) => window.parent.postMessage(msg, PARENT_ORIGIN),
   subscribe: (handler) => {
-    const listener = (e) => handler(e.data);
+    const listener = (event) => {
+      if (event.origin !== PARENT_ORIGIN || event.source !== window.parent) return;
+      handler(event.data);
+    };
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);
   },
   defaultTimeoutMs: 8000,
 });
 
-const res = await dispatch({ type: "code-source.fetch", payload: { url } });
+const res = await dispatch({ type: "profile.read", payload: { userId: "user-123" } });
 if (res.ok) console.log(res.result);
 else        console.warn(res.error, res.info);
+dispatch.close();
 ```
 
 `createHermesClient` handles `requestId` correlation, per-call timeout, `AbortSignal`, and envelope normalization. The wire shape is the contract; the client is one implementation of it. Half-and-half is fine and often correct.
 
 `createHermesClient` defaults to a 5000 ms timeout. `defaultTimeoutMs` sets the client default; each dispatch can override it with `timeoutMs`. Non-positive or non-finite values disable the client timeout. A timeout or `AbortSignal` settles the local request; it does not cancel the remote handler. The client has no logger option.
 
+TypeScript users can [require payloads by route](docs/TYPESCRIPT.md#require-payloads-by-route)
+with `createHermesClient<StrictRoutes<typeof handlers>, "strict">(transport)`.
+Existing clients still accept omitted payloads.
+
+Try the [MessageChannel sample](examples/transports/README.md#run-the-messagechannel-sample)
+to see how a server can finish work after the caller aborts.
+
 `idGen` must return a non-empty string unique among pending requests. Throws, empty IDs, and duplicate pending IDs resolve with error envelopes without sending. `close()` unsubscribes once, settles pending requests with a closed-client error, and prevents future sends and broadcasts.
+
+Use `const unsubscribe = dispatch.on("notice", handler)` for broadcasts. Each
+subscription runs at most once per broadcast. Removing a subscription skips
+its turn, and adding it again takes effect on the next broadcast. Calling
+`close()` inside a handler stops delivery to the remaining subscribers.
 
 ### Workers + zero-copy transferables
 

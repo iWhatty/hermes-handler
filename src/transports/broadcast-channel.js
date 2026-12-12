@@ -15,7 +15,7 @@
 
 /**
  * @typedef {Object} BroadcastChannelTransportOptions
- * @property {typeof BroadcastChannel} [Channel]
+ * @property {typeof BroadcastChannel | undefined} [Channel]
  *   Inject a constructor (defaults to `globalThis.BroadcastChannel`). Useful
  *   for tests.
  */

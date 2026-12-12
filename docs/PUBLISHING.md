@@ -7,11 +7,18 @@ HermesHandler is published to npm as `hermes-handler`.
 1. Confirm the approved version and set it in `package.json` and `CHANGELOG.md`
    before packaging.
 2. Install the locked dependencies with `corepack pnpm install --frozen-lockfile`.
-3. Run `corepack pnpm test`, `corepack pnpm run lint`, and `corepack pnpm run build`.
+3. Run `corepack pnpm run verify` for a fresh build, tests and packaging checks.
+   For messaging changes, follow the [browser setup](../CONTRIBUTING.md#browser-checks)
+   and run `corepack pnpm run test:browser chromium firefox webkit`. For Chrome
+   runtime changes also run `corepack pnpm run test:extension`.
 4. Inspect the package contents with `corepack pnpm pack --dry-run`, then create
    the release archive with `corepack pnpm pack --pack-destination "path/to/staging"`.
-5. Verify the packed package and record its SHA-256 in the release handoff.
-   Keep that archive for publishing and commit the release changes.
+5. Run `corepack pnpm run check:packed "path/to/staging/hermes-handler-<version>.tgz"`.
+   Use only a trusted local archive. This command uses `tar` to check the file list,
+   compares packaged files with the checkout and build, then runs the JavaScript
+   and TypeScript consumer checks in a temporary directory. It executes the packaged
+   JavaScript. Record the printed SHA-256 in the release handoff, keep that archive
+   for publishing and commit the release changes.
 6. After explicit publish approval, upload the verified archive with
    `corepack pnpm publish "path/to/hermes-handler-<version>.tgz" --access public`.
 7. Verify the published version, dist-tag, and tarball checksum in the registry.

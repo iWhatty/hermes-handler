@@ -11,22 +11,72 @@ Thanks for helping improve HermesHandler. The project is a small public npm pack
 
 ## Development setup
 
-HermesHandler requires Node.js 18 or newer and uses the pnpm version pinned in `package.json` through Corepack.
+Use Node.js 24 for development and the pnpm version pinned in `package.json`
+through Corepack. ESLint 10 requires Node.js `^20.19.0 || ^22.13.0 || >=24`.
+The published package still supports Node.js 18 and newer.
 
 ```sh
 corepack pnpm install --frozen-lockfile
-corepack pnpm test
-corepack pnpm run lint
-corepack pnpm run build
+corepack pnpm run verify
 ```
 
-Before release-related changes, also inspect the package contents:
+`verify` runs the test suite, builds and checks the package exports, checks the
+JavaScript and TypeScript examples, validates local documentation links, runs
+lint, and finishes with a package dry run. The existing `test`, `lint`, and
+`build` commands remain useful for focused iteration.
+
+To inspect the package contents on their own:
 
 ```sh
 corepack pnpm pack --dry-run
 ```
 
 `dist/` is generated output. Do not edit or commit it.
+
+## Performance checks
+
+Run `corepack pnpm run bench` to rebuild the package and measure direct
+dispatch, middleware, diagnostics, in-memory client round trips with 1 or 32
+requests in flight, and broadcasts to eight listeners on one client. Each
+median covers 11 batches after three warmups. The script divides elapsed
+time by completed requests or individual listener deliveries, so the
+concurrent figure measures throughput. Each batch checks payloads and
+delivery order. Compare revisions on the same machine and Node
+version with other work paused. These measurements are local observations and
+do not gate `verify`.
+
+## Browser checks
+
+For changes to messaging or transfers, run the browser smoke test separately.
+It builds the package and checks request delivery after a local abort, buffer
+transfer in both directions, broadcasts and shutdown in a real browser. Playwright intercepts
+the fixture requests locally. The default `verify` command needs no browser.
+
+Install the Chromium binary once, then run the test.
+
+```sh
+corepack pnpm exec playwright-core install chromium
+corepack pnpm run test:browser
+```
+
+To use an existing Chromium or Edge installation, set `HERMES_BROWSER` to the
+absolute path of its executable and skip the Chromium download. For the full
+matrix, install the other engines and name them on the command line.
+
+```sh
+corepack pnpm exec playwright-core install firefox webkit
+corepack pnpm run test:browser chromium firefox webkit
+```
+
+For Chrome runtime changes, run the Manifest V3 check with the Playwright
+Chromium installation. It creates a temporary extension and profile, sends a
+message from a content script to the worker and back to the tab, and checks
+listener ownership and the missing tabs API. Leave `HERMES_BROWSER` unset
+unless your executable supports loading unpacked extensions.
+
+```sh
+corepack pnpm run test:extension
+```
 
 ## Contribution expectations
 
@@ -59,7 +109,15 @@ Keep pull requests focused and explain:
 3. the tests that prove the behavior; and
 4. any follow-up deliberately left out of scope.
 
-All CI jobs should pass on the supported Windows/Linux and Node.js matrix before merge.
+GitHub Actions is disabled. Include the local `verify` result, operating
+system and Node.js version in the pull request. To check the runtime baseline,
+build with the development toolchain, then run both export checks on Node.js
+18 against the same `dist/` directory.
+
+```sh
+node scripts/check-package-exports.mjs
+node scripts/check-public-exports.mjs
+```
 
 ## Reporting security issues
 

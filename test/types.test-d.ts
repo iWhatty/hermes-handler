@@ -10,8 +10,12 @@ import {
     createHermesClient,
     type ClientOf,
     type HermesResponse,
+    type HermesNormalizedResultOf,
     type Routes,
     type RoutesOf,
+    type StrictHermesClient,
+    type StrictHermesClientRequest,
+    type StrictRoutes as DeriveStrictRoutes,
 } from "../src/index.js";
 
 // ============================================================================
@@ -90,6 +94,86 @@ async function checkClient() {
     dispatch.close();
 }
 void checkClient;
+
+// ============================================================================
+// StrictHermesClient opt-in payload presence
+// ============================================================================
+
+const strictHandlers = {
+    noPayload: (): "ok" => "ok",
+    optionalPayload: (msg: { payload?: { filter: string } }): number => msg.payload?.filter.length ?? 0,
+    requiredPayload: (msg: { payload: { id: string } }): boolean => msg.payload.id.length > 0,
+    envelope: (): { ok: true; result: { count: number } } => ({ ok: true, result: { count: 1 } }),
+    shorthand: () => ({ ok: true, count: 1, info: { source: "cache" }, requestId: "x" }),
+    configured: { handler: async (): Promise<HermesResponse<number>> => ({ ok: true, result: 3 }) },
+    failed: () => ({ ok: false as const, error: "missing" }),
+};
+type AppStrictRoutes = DeriveStrictRoutes<typeof strictHandlers>;
+type _NormalizedEnvelopeResult = HermesNormalizedResultOf<typeof strictHandlers.envelope>;
+const _normalizedEnvelopeResult: _NormalizedEnvelopeResult = { count: 1 };
+void _normalizedEnvelopeResult;
+
+const strictTransport = {
+    send: (_msg: any) => {},
+    subscribe: (_handler: (msg: any) => void) => () => {},
+};
+const strictClient: StrictHermesClient<AppStrictRoutes> =
+    createHermesClient<AppStrictRoutes, "strict">(strictTransport);
+const strictInferred: StrictHermesClient<RoutesOf<typeof hermes>> =
+    createHermesClient<RoutesOf<typeof hermes>, "strict">(strictTransport);
+const strictNoPayload: StrictHermesClientRequest<AppStrictRoutes, "noPayload"> = { type: "noPayload" };
+const strictOptionalPayload: StrictHermesClientRequest<AppStrictRoutes, "optionalPayload"> = { type: "optionalPayload" };
+void strictNoPayload; void strictOptionalPayload;
+
+async function checkStrictClient() {
+    await strictInferred({ type: "ping" });
+    // @ts-expect-error inferred no-payload routes reject a payload
+    await strictInferred({ type: "ping", payload: { extra: true } });
+    const inferredEcho = await strictInferred({ type: "echo-string", payload: { value: "strict" } });
+    if (inferredEcho.ok) {
+        const _echo: string = inferredEcho.result!;
+        void _echo;
+    }
+
+    const noPayload = await strictClient({ type: "noPayload" });
+    if (noPayload.ok) {
+        const _ok: "ok" = noPayload.result!;
+        void _ok;
+    }
+    // @ts-expect-error noPayload routes reject a payload
+    await strictClient({ type: "noPayload", payload: { extra: true } });
+
+    await strictClient({ type: "optionalPayload" });
+    await strictClient({ type: "optionalPayload", payload: { filter: "open" } });
+
+    // @ts-expect-error requiredPayload must include its payload
+    await strictClient({ type: "requiredPayload" });
+    const required = await strictClient({ type: "requiredPayload", payload: { id: "r-1" } });
+    if (required.ok) {
+        const _value: boolean = required.result!;
+        void _value;
+    }
+    const envelope = await strictClient({ type: "envelope" });
+    if (envelope.ok) {
+        const _count: number = envelope.result!.count;
+        void _count;
+    }
+    const shorthand = await strictClient({ type: "shorthand" });
+    if (shorthand.ok && shorthand.result) {
+        const count: number = shorthand.result.count;
+        void count;
+        // @ts-expect-error diagnostics remain outside the shorthand result
+        void shorthand.result.info;
+    }
+    const configured: HermesResponse<number> = await strictClient({ type: "configured" });
+    void configured;
+    // @ts-expect-error an error-only handler has no success result
+    const impossible: HermesNormalizedResultOf<typeof strictHandlers.failed> = "missing";
+    void impossible;
+    // @ts-expect-error requiredPayload rejects the wrong payload shape
+    await strictClient({ type: "requiredPayload", payload: { filter: "open" } });
+}
+void checkStrictClient;
 
 // ============================================================================
 // Routes<M> extraction

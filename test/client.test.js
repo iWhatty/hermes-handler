@@ -440,6 +440,38 @@ describe("createHermesClient", () => {
         dispatch.close();
     });
 
+    it.each(["type", "payload", "timeoutMs", "signal", "transfer"])(
+        "stops cleanly when the %s request getter closes the client",
+        async (field) => {
+            const send = vi.fn();
+            const idGen = vi.fn(() => "unexpected");
+            let unsubscribeCalls = 0;
+            let dispatch;
+            const request = { type: "ping" };
+            Object.defineProperty(request, field, {
+                get: () => {
+                    dispatch.close();
+                    return field === "type" ? "ping" : undefined;
+                },
+            });
+            dispatch = createHermesClient({
+                send,
+                idGen,
+                subscribe: () => () => { unsubscribeCalls += 1; },
+                defaultTimeoutMs: 0,
+            });
+
+            await expect(dispatch(request)).resolves.toEqual({
+                ok: false,
+                error: "Hermes client: client is closed",
+                info: { closed: true, type: "ping" },
+            });
+            expect(idGen).not.toHaveBeenCalled();
+            expect(send).not.toHaveBeenCalled();
+            expect(unsubscribeCalls).toBe(1);
+        },
+    );
+
     it.each(["10", Symbol("timeout")])(
         "rejects malformed per-call timeout value %s before sending",
         async (timeoutMs) => {
@@ -482,6 +514,25 @@ describe("createHermesClient", () => {
         });
         expect(send).not.toHaveBeenCalled();
         dispatch.close();
+    });
+
+    it("does not attach an abort listener after the signal getter closes the client", async () => {
+        const send = vi.fn();
+        const dispatch = createHermesClient({ send, subscribe: () => () => {} });
+        const signal = {
+            get aborted() {
+                dispatch.close();
+                return false;
+            },
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        };
+
+        await expect(dispatch({ type: "ping", signal })).resolves.toMatchObject({
+            ok: false, info: { closed: true, type: "ping" },
+        });
+        expect(signal.addEventListener).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
     });
 
     it("does not send when addEventListener aborts synchronously", async () => {
@@ -563,6 +614,29 @@ describe("createHermesClient", () => {
             info: { type: "echo" },
         });
         expect(send).not.toHaveBeenCalled();
+    });
+
+    it("returns a closed response when idGen closes the client and throws", async () => {
+        const send = vi.fn();
+        let unsubscribeCalls = 0;
+        let dispatch;
+        dispatch = createHermesClient({
+            send,
+            subscribe: () => () => { unsubscribeCalls += 1; },
+            defaultTimeoutMs: 0,
+            idGen: () => {
+                dispatch.close();
+                throw new Error("ID generation stopped");
+            },
+        });
+
+        await expect(dispatch({ type: "ping" })).resolves.toEqual({
+            ok: false,
+            error: "Hermes client: client is closed",
+            info: { closed: true, type: "ping" },
+        });
+        expect(send).not.toHaveBeenCalled();
+        expect(unsubscribeCalls).toBe(1);
     });
 
     it("contains an idGen throw whose reason cannot be stringified", async () => {
@@ -671,33 +745,6 @@ describe("createHermesClient", () => {
             ok: false,
             info: { closed: true, type: "ping", requestId: "last-id" },
         });
-    });
-
-    it("does not generate an ID when a request getter closes the client", async () => {
-        const send = vi.fn();
-        const idGen = vi.fn(() => "unexpected");
-        const dispatch = createHermesClient({ send, subscribe: () => () => {}, idGen });
-        const result = dispatch({
-            type: "ping",
-            get payload() { dispatch.close(); return null; },
-        });
-        expect(idGen).not.toHaveBeenCalled();
-        expect(send).not.toHaveBeenCalled();
-        await expect(result).resolves.toMatchObject({ ok: false, info: { closed: true } });
-    });
-
-    it("does not attach a listener after an aborted getter closes the client", async () => {
-        const send = vi.fn();
-        const dispatch = createHermesClient({ send, subscribe: () => () => {} });
-        const signal = {
-            get aborted() { dispatch.close(); return false; },
-            addEventListener: vi.fn(),
-        };
-        await expect(dispatch({ type: "ping", signal })).resolves.toMatchObject({
-            ok: false, info: { closed: true },
-        });
-        expect(signal.addEventListener).not.toHaveBeenCalled();
-        expect(send).not.toHaveBeenCalled();
     });
 
     it("resolves an error without sending when idGen throws", async () => {
@@ -880,6 +927,57 @@ describe("createHermesClient", () => {
 
             expect(a).toEqual([1, 2]);
             expect(b).toEqual([1, 2]);
+        });
+
+        it("defers new subscriptions and skips removed handlers during a broadcast", () => {
+            const transport = makeFanout();
+            const dispatch = createHermesClient(transport);
+            const seen = [];
+            const first = (value) => {
+                seen.push(["first", value]);
+                if (seen.length > 1) return;
+                dispatch.off("evt", first);
+                dispatch.on("evt", first);
+                dispatch.on("evt", (next) => seen.push(["new", next]));
+                remove();
+            };
+            dispatch.on("evt", first);
+            const remove = dispatch.on("evt", (value) => seen.push(["removed", value]));
+
+            transport.emit({ type: "evt", payload: 1 });
+            transport.emit({ type: "evt", payload: 2 });
+            expect(seen).toEqual([["first", 1], ["first", 2], ["new", 2]]);
+            dispatch.close();
+        });
+
+        it("skips a later registration replaced during delivery", () => {
+            const transport = makeFanout();
+            const dispatch = createHermesClient(transport);
+            const later = vi.fn();
+            dispatch.on("evt", (value) => {
+                if (value !== 1) return;
+                dispatch.off("evt", later);
+                dispatch.on("evt", later);
+            });
+            const unsubscribe = dispatch.on("evt", later);
+
+            transport.emit({ type: "evt", payload: 1 });
+            unsubscribe(); // Stale cleanup must leave the replacement intact.
+            transport.emit({ type: "evt", payload: 2 });
+            expect(later).toHaveBeenCalledTimes(1);
+            expect(later).toHaveBeenCalledWith(2, expect.anything());
+            dispatch.close();
+        });
+
+        it("stops delivering a broadcast when a handler closes the client", () => {
+            const transport = makeFanout();
+            const dispatch = createHermesClient(transport);
+            const later = vi.fn();
+            dispatch.on("evt", () => dispatch.close());
+            dispatch.on("evt", later);
+
+            transport.emit({ type: "evt" });
+            expect(later).not.toHaveBeenCalled();
         });
 
         it("isolates one handler's throw from others", () => {

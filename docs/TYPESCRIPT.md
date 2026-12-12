@@ -1,6 +1,6 @@
 # TypeScript
 
-HermesHandler ships declarations for its public package entry points. The most precise generic API currently lives on the root `hermes-handler` entry.
+HermesHandler ships declarations for all public entry points. Both `hermes-handler` and `hermes-handler/client` support typed client dispatch.
 
 ## Infer routes from handlers
 
@@ -59,12 +59,13 @@ if (response.ok) {
 
 `result` remains optional because the public success envelope permits successful responses without a result.
 
-## Current payload behavior
+## Payloads by default
 
-Route names and supplied payload shapes are checked. Payload presence is intentionally permissive today: `payload` is optional in the existing message and client request declarations, even for a handler whose message parameter contains a required payload.
+The default client checks route names and supplied payload shapes. It accepts
+an omitted `payload` even when the handler declares a required one.
 
 ```ts
-await client({ type: "echo" }); // currently accepted
+await client({ type: "echo" }); // accepted by the default client
 
 await client({
   type: "echo",
@@ -73,7 +74,86 @@ await client({
 });
 ```
 
-Applications that require payload presence should validate it at their boundary or in the handler. Do not rely on the current type declarations to enforce presence.
+## Require payloads by route
+
+Enable `strictNullChecks` in TypeScript. Use `StrictRoutes` to retain the
+distinction between a handler with no payload, an optional payload and a
+required payload. Pass `"strict"` as the second type argument to the client
+factory. This works from either entry point.
+
+```ts
+import { createHermesClient, type StrictRoutes } from "hermes-handler/client";
+
+const routes = {
+  ping: () => "pong" as const,
+  list: (msg: { payload?: { limit: number } }) => msg.payload?.limit ?? 10,
+  echo: (msg: { payload: { value: string } }) => msg.payload.value,
+};
+
+type Api = StrictRoutes<typeof routes>;
+const strictClient = createHermesClient<Api, "strict">(transport);
+
+await strictClient({ type: "ping" });
+await strictClient({ type: "list" });
+await strictClient({ type: "list", payload: { limit: 5 } });
+const reply = await strictClient({ type: "echo", payload: { value: "hi" } });
+if (reply.ok) reply.result?.toUpperCase();
+
+// @ts-expect-error echo requires a payload
+await strictClient({ type: "echo" });
+// @ts-expect-error ping takes no payload
+await strictClient({ type: "ping", payload: 1 });
+```
+
+For a manually written route table, use `request: never` for no payload,
+`request: P | undefined` for an optional payload and `request: P` for a
+required payload when `P` excludes `undefined`. Use `StrictHermesClient<Api>`
+to type a client parameter and `StrictHermesClientRequest<Api>` to type a
+request before dispatch.
+
+These checks apply at compile time. Validate messages from other contexts
+before relying on their contents at runtime.
+
+### Infer the client result
+
+`StrictRoutes` follows response normalization. A handler returning
+`{ ok: true, result: { count: 3 } }` and one returning the shorthand
+`{ ok: true, count: 3 }` both expose `reply.result?.count` after you check
+`reply.ok`. A plain return value already represents the result. An error
+branch contributes no success result.
+
+Use `HermesNormalizedResultOf<typeof handler>` to extract that value type
+from one handler. The existing `HermesResponseOf` and `Routes` types keep
+the handler's original return shape after awaiting it.
+
+## Custom guard refusals
+
+`guard.check()` returns `null` when it accepts a message. A refusal can come
+from the boundary or your gate. Give a custom refusal a literal `info.code`
+so TypeScript can narrow its metadata without a cast.
+
+```ts
+import { createGuard, defineBoundary } from "hermes-handler/guard";
+
+const boundary = defineBoundary("editor", ["save"], {
+  rules: () => ({ save: { feature: "enhance" } }),
+});
+const guard = createGuard(boundary, () => "page", {
+  gate: (rule) => rule.feature === "enhance" ? {
+    ok: false as const,
+    error: "Enhance is unavailable",
+    info: { code: "FEATURE_HELD" as const, feature: rule.feature },
+  } : null,
+});
+
+const refusal = guard.check("save", {});
+if (refusal?.info.code === "FEATURE_HELD") {
+  console.log(refusal.info.feature);
+}
+```
+
+This inference applies to `guard.check()`. A router using `guard.middleware`
+still returns its standard Hermes response type.
 
 ## Root entry and client subpath
 

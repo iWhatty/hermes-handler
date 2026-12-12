@@ -115,11 +115,43 @@ export type HermesResponseOf<E> =
             ? Awaited<R>
             : never;
 
+// Only extra string keys become a result on shorthand success envelopes.
+type ShorthandKeys<T> = Exclude<keyof T & string, "ok" | "error" | "info" | "requestId">;
+
+type HermesNormalizedResult<T> =
+    T extends { ok: false } ? never
+        : T extends { ok: boolean }
+            ? "result" extends keyof T ? Required<T>["result"]
+                : ShorthandKeys<T> extends never ? never : Pick<T, ShorthandKeys<T>>
+            : T;
+
+/** Extract the caller-facing result from a handler's normalized return. */
+export type HermesNormalizedResultOf<E> =
+    HermesNormalizedResult<HermesResponseOf<E>>;
+
 /** Derive a route table { [type]: { request, response } } from a handler map. */
 export type Routes<M extends HermesHandlerMap> = {
     [K in keyof M]: {
         request: HermesRequestOf<M[K]>;
         response: HermesResponseOf<M[K]>;
+    };
+};
+
+type StrictMessageOf<E> =
+    E extends (...args: infer A) => any ? A[0]
+        : E extends { handler: (...args: infer A) => any } ? A[0] : never;
+
+// Indexed access keeps the undefined in an optional property. Only
+// messages that declare a payload key can supply one.
+type StrictRequestOf<M> = M extends unknown
+    ? "payload" extends keyof M ? M["payload"] : never
+    : never;
+
+/** Derive a route table that records no, optional, and required payloads. */
+export type StrictRoutes<M extends HermesHandlerMap> = {
+    [K in keyof M]: {
+        request: StrictRequestOf<StrictMessageOf<M[K]>>;
+        response: HermesNormalizedResultOf<M[K]>;
     };
 };
 
@@ -159,7 +191,7 @@ export class HermesHandler<M extends HermesHandlerMap = HermesHandlerMap> {
     /** Register or overwrite a handler (bare function or config block). */
     register<K extends keyof M & string>(type: K, entry: M[K]): void;
 
-    /** Register multiple handlers at once. */
+    /** Validate all entries before adding or replacing any routes. */
     registerMany(map: Partial<M>): void;
 
     /** Remove a handler by type. */
@@ -243,7 +275,33 @@ export interface HermesClient<R extends Record<string, { request: unknown; respo
 
 export function createHermesClient<
     R extends Record<string, { request: unknown; response: unknown }> = Record<string, { request: unknown; response: unknown }>,
->(opts: CreateHermesClientOptions): HermesClient<R>;
+    Mode extends "permissive" | "strict" = "permissive",
+>(opts: CreateHermesClientOptions): Mode extends "strict" ? StrictHermesClient<R> : HermesClient<R>;
+
+type StrictPayloadRequest<P> =
+    [P] extends [never] ? { payload?: never }
+        : undefined extends P ? { payload?: Exclude<P, undefined> }
+            : { payload: P };
+
+export type StrictHermesClientRequest<
+    R extends Record<string, { request: unknown; response: unknown }>,
+    K extends keyof R & string = keyof R & string,
+> = K extends keyof R
+    ? Omit<HermesClientRequest<unknown, K>, "payload"> & StrictPayloadRequest<R[K]["request"]>
+    : never;
+
+/**
+ * A route-aware client with opt-in payload presence checks. Routes whose
+ * request is never take no payload, routes whose request includes
+ * undefined take an optional payload, and all other routes require one.
+ */
+export interface StrictHermesClient<
+    R extends Record<string, { request: unknown; response: unknown }>,
+> extends Pick<HermesClient<R>, "on" | "off" | "close"> {
+    <K extends keyof R & string>(
+        req: StrictHermesClientRequest<R, K>,
+    ): Promise<HermesResponse<R[K]["response"]>>;
+}
 
 /** Derive a route table type from a HermesHandler instance. */
 export type RoutesOf<H> = H extends HermesHandler<infer M> ? Routes<M> : never;

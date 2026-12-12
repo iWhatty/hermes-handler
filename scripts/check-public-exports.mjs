@@ -1,37 +1,18 @@
-import * as root from "hermes-handler";
-import * as client from "hermes-handler/client";
-import * as postmessage from "hermes-handler/transports/postmessage";
-import * as chromeRuntime from "hermes-handler/transports/chrome-runtime";
-import * as broadcastChannel from "hermes-handler/transports/broadcast-channel";
+import assert from "node:assert/strict";
 
-const contracts = [
-    ["hermes-handler", root, [
-        "HermesHandler",
-        "createHermesClient",
-        "getTransferList",
-        "setTransferList",
-    ]],
-    ["hermes-handler/client", client, ["createHermesClient"]],
-    ["hermes-handler/transports/postmessage", postmessage, [
-        "postMessageTransport",
-        "servePostMessage",
-    ]],
-    ["hermes-handler/transports/chrome-runtime", chromeRuntime, [
-        "chromeRuntimeTransport",
-    ]],
-    ["hermes-handler/transports/broadcast-channel", broadcastChannel, [
-        "broadcastChannelTransport",
-    ]],
-];
+const contracts = {
+    "hermes-handler": ["HermesHandler", "createHermesClient", "getTransferList", "setTransferList"],
+    "hermes-handler/client": ["createHermesClient"],
+    "hermes-handler/guard": ["classifySender", "createGuard", "defineBoundary"],
+    "hermes-handler/transports/postmessage": ["postMessageTransport", "servePostMessage"],
+    "hermes-handler/transports/chrome-runtime": ["chromeRuntimeTransport"],
+    "hermes-handler/transports/broadcast-channel": ["broadcastChannelTransport"],
+};
 
-for (const [specifier, entry, required] of contracts) {
-    for (const name of required) {
-        if (typeof entry[name] !== "function") {
-            throw new Error(`${specifier} must export ${name} as a function.`);
-        }
+for (const [specifier, names] of Object.entries(contracts)) {
+    const entry = await import(specifier);
+    assert.deepEqual(Object.keys(entry).sort(), names.sort(), `Unexpected runtime exports for ${specifier}`);
+    for (const name of names) {
+        assert.equal(typeof entry[name], "function", `${specifier} must export ${name} as a function`);
     }
-}
-
-if (root.createHermesClient !== client.createHermesClient) {
-    throw new Error("Root and client subpath must export the same createHermesClient.");
 }

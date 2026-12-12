@@ -224,6 +224,39 @@ function composeMiddleware(middleware, terminal, msg, ctx, onMiddlewareError) {
     return chain;
 }
 
+/**
+ * Return the first sent reply or normalize the handler result for middleware.
+ *
+ * @param {HermesHandler} router
+ * @param {string} type
+ * @param {any} msg
+ * @param {HermesContext} ctx
+ * @param {{ value: HermesResponse<any> | undefined }} reply
+ * @returns {Promise<HermesResponse<any>>}
+ */
+async function invokeRoute(router, type, msg, ctx, reply) {
+    const entry = router._handlers.get(type);
+    if (!entry) return normalizePayload(router._onUnknown(msg, ctx), router._logger);
+
+    const effectiveTimeout = entry.timeoutMs !== undefined ? entry.timeoutMs : router._timeoutMs;
+    try {
+        const maybeReturn = await withTimeout(
+            () => entry.handler(msg, ctx),
+            effectiveTimeout,
+            () => new Error(`Handler ${type} timed out (${effectiveTimeout} ms)`),
+        );
+        if (reply.value) return reply.value;
+        if (maybeReturn === undefined) {
+            return { ok: false, error: `Handler ${type} returned no response` };
+        }
+        return normalizePayload(maybeReturn, router._logger);
+    } catch (err) {
+        safeLog(router._logger, "error", `[Hermes] Handler error for ${type}:`, err);
+        if (reply.value) return reply.value;
+        return router._errorEnvelope(err, msg, ctx);
+    }
+}
+
 
 export class HermesHandler {
     /**
@@ -354,13 +387,36 @@ export class HermesHandler {
     }
 
     /**
-     * Register multiple handlers at once. Same per-entry shape as `register`.
+     * Validate the entire batch before adding or replacing routes.
+     * Each entry uses the same shape as `register`.
      * @param {Record<string, HermesHandlerFn | HermesHandlerConfig>} map
      * @returns {void}
      */
     registerMany(map) {
-        for (const [type, entry] of Object.entries(map ?? {})) {
-            this.register(type, entry);
+        const entries = Object.entries(map ?? {}).map(([type, entry]) => ({
+            type,
+            entry,
+            config: normalizeHandlerEntry(type, entry),
+        }));
+
+        // An override can change arbitrary routes. Give it a working copy
+        // so a failed registration can restore the entire previous map.
+        if (this.register !== HermesHandler.prototype.register) {
+            const previous = this._handlers;
+            this._handlers = new Map(previous);
+            try {
+                for (const { type, entry } of entries) {
+                    this.register(type, entry);
+                }
+            } catch (err) {
+                this._handlers = previous;
+                throw err;
+            }
+            return;
+        }
+
+        for (const { type, config } of entries) {
+            this._handlers.set(type, config);
         }
     }
 
@@ -477,7 +533,6 @@ export class HermesHandler {
      * @returns {Promise<HermesResponse<any>>}
      */
     async _dispatch(msg, sender, ownedType, tabId) {
-
         // Echo requestId from request → response so manual transports
         // (postMessage, MessageChannel, BroadcastChannel, …) get correlation
         // without hand-plumbing. Captured up here so all early-return paths
@@ -494,16 +549,11 @@ export class HermesHandler {
             return freezeNormalized({ ok: false, error: "Invalid message: msg missing string 'type'" }, this._logger, reqId);
         }
 
-
-
-        let responded = false;
-
-        /** @type {HermesResponse<any>} */
-        let payloadToReturn = freezeNormalized({ ok: false, error: "No response" }, this._logger, reqId);
-
-
         // Cooperative cancellation: handlers MAY honor ctx.signal
         const abortContext = createDispatchAbortContext();
+
+        /** @type {{ sent: boolean, value: HermesResponse<any> | undefined }} */
+        const reply = { sent: false, value: undefined };
 
         /** @type {Transferable[]} */
         const transferables = [];
@@ -517,17 +567,20 @@ export class HermesHandler {
             signal: abortContext.signal,
             requestId: reqId,
             send: (/** @type {any} */payload) => {
-                if (responded) {
+                if (reply.sent) {
                     safeLog(this._logger, "warn", "[Hermes] Multiple send attempts", { type });
                     return;
                 }
 
-                responded = true;
-
-                // Freeze to prevent accidental mutation after responding
-                // (shallow freeze is enough and avoids surprising perf hits).
-                payloadToReturn = freezeNormalized(payload, this._logger, reqId);
-
+                // Claim the first reply before normalization can invoke user code.
+                reply.sent = true;
+                try {
+                    reply.value = freezeNormalized(payload, this._logger, reqId);
+                } catch (err) {
+                    // Middleware observing next() must see the same frozen fallback.
+                    reply.value = freezeNormalized({ ok: false, error: "No response" }, this._logger, reqId);
+                    throw err;
+                }
             },
             // Collect Transferables for the response. The list rides
             // OUTSIDE the (frozen) envelope in a WeakMap — see
@@ -541,40 +594,9 @@ export class HermesHandler {
 
         };
 
-        // Terminal handler invocation: looks up the handler, runs it with
-        // the appropriate per-handler timeout, returns a NORMALIZED response
-        // envelope so middlewares see canonical `{ ok, result?, error?, info?,
-        // requestId? }` from `next()`. ctx.send is honored if the handler
-        // used it. Throws become onError envelopes.
-        const handlerInvocation = async () => {
-            const entry = this._handlers.get(type);
-            if (!entry) return normalizePayload(this._onUnknown(msg, ctx), this._logger);
-
-            // Per-handler timeout overrides class-level. `0` disables for this
-            // handler. Undefined falls back to class default.
-            const effectiveTimeout = entry.timeoutMs !== undefined ? entry.timeoutMs : this._timeoutMs;
-
-            try {
-                const maybeReturn = await withTimeout(
-                    () => entry.handler(msg, ctx),
-                    effectiveTimeout,
-                    () => new Error(`Handler ${type} timed out (${effectiveTimeout} ms)`)
-                );
-                if (responded) return payloadToReturn;  // handler used ctx.send
-                if (maybeReturn === undefined) {
-                    return { ok: false, error: `Handler ${type} returned no response` };
-                }
-                return normalizePayload(maybeReturn, this._logger);
-            } catch (err) {
-                safeLog(this._logger, "error", `[Hermes] Handler error for ${type}:`, err);
-                if (responded) return payloadToReturn;
-                return this._errorEnvelope(err, msg, ctx);
-            }
-        };
-
         const chain = composeMiddleware(
             this._middleware,
-            handlerInvocation,
+            () => invokeRoute(this, type, msg, ctx, reply),
             msg,
             ctx,
             (err) => {
@@ -585,20 +607,16 @@ export class HermesHandler {
 
         try {
             const chainResponse = await chain();
-            // If the chain returned a value (typical), normalize+send it.
-            // If the handler used ctx.send (responded=true) without the
-            // chain returning, payloadToReturn already holds it.
-            if (!responded && chainResponse !== undefined) {
-                ctx.send(chainResponse);
-            }
-            if (!responded) {
-                ctx.send({ ok: false, error: `Chain for ${type} returned no response` });
+            if (!reply.sent) {
+                ctx.send(chainResponse === undefined
+                    ? { ok: false, error: `Chain for ${type} returned no response` }
+                    : chainResponse);
             }
         } catch (err) {
             // Defensive: chain shouldn't throw (middleware/handler errors
             // are caught above), but if it does we want a clean envelope.
             safeLog(this._logger, "error", `[Hermes] Dispatch chain error for ${type}:`, err);
-            if (!responded) {
+            if (!reply.sent) {
                 ctx.send(this._errorEnvelope(err, msg, ctx));
             }
         } finally {
@@ -606,17 +624,12 @@ export class HermesHandler {
             abortContext.abort();
         }
 
-        // Associate collected Transferables with the final envelope so
-        // serving glue can pass them to postMessage. Error envelopes get
-        // them too: if the handler transferred before throwing, the
-        // buffers are spoken for either way.
-        if (transferables.length > 0) {
-            setTransferList(payloadToReturn, transferables);
-        }
-
-        return payloadToReturn;
+        // Error envelopes can carry transfer metadata too when a handler
+        // transferred a value before throwing.
+        const response = /** @type {HermesResponse<any>} */ (reply.value);
+        if (transferables.length > 0) setTransferList(response, transferables);
+        return response;
     }
-
 
     /**
      * Dispatch a message through the router (useful for testing / non-runtime environments).

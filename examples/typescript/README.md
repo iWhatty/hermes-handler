@@ -1,6 +1,7 @@
 # TypeScript example
 
-This compile-only example uses the package's current public root declarations to infer a typed client from a handler map.
+This compile-only example derives client types from a handler map. Compare
+the default client's optional payloads with [strict per-route payload checks](../../docs/TYPESCRIPT.md#require-payloads-by-route).
 
 Build the package first so package self-references resolve to `dist`, then type-check the example:
 

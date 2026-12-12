@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HermesHandler browser smoke</title>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import { HermesHandler } from "/dist/HermesHandler.js";
+import { createHermesClient } from "/dist/client.js";
+import { postMessageTransport, servePostMessage } from "/dist/transports/postmessage.js";
+
+const output = document.querySelector("#result");
+const check = (condition, message) => {
+    if (!condition) throw new Error(message);
+};
+
+try {
+    const channel = new MessageChannel();
+    let replyBuffer;
+    let increments = 0;
+    const router = new HermesHandler({
+        sum: (message) => message.payload.left + message.payload.right,
+        increment: () => {
+            increments += 1;
+            return "incremented";
+        },
+        count: () => increments,
+        uncloneable: () => ({ callback: () => {} }),
+        transfer: (message, ctx) => {
+            replyBuffer = message.payload.buffer;
+            ctx.transfer(replyBuffer);
+            return { buffer: replyBuffer };
+        },
+    });
+    const stop = servePostMessage(router, channel.port1);
+    const dispatch = createHermesClient({
+        ...postMessageTransport(channel.port2),
+        defaultTimeoutMs: 1000,
+    });
+
+    const failed = await dispatch({ type: "uncloneable" });
+    check(!failed.ok && failed.error === "servePostMessage: reply failed", "missing clone failure reply");
+    const sum = await dispatch({ type: "sum", payload: { left: 19, right: 23 } });
+    check(sum.ok && sum.result === 42, "sum response was " + JSON.stringify(sum));
+
+    const controller = new AbortController();
+    const pending = dispatch({ type: "increment", signal: controller.signal });
+    controller.abort();
+    const aborted = await pending;
+    check(!aborted.ok && aborted.info?.aborted, "local abort failed");
+    const count = await dispatch({ type: "count" });
+    check(count.ok && count.result === 1, "aborted request did not reach the server");
+
+    const input = new Uint8Array([3, 1, 4, 1, 5]).buffer;
+    const transferResponse = await dispatch({
+        type: "transfer",
+        payload: { buffer: input },
+        transfer: [input],
+    });
+    check(input.byteLength === 0, "request ArrayBuffer was not transferred");
+    check(
+        transferResponse.ok &&
+        transferResponse.result.buffer instanceof ArrayBuffer &&
+        new Uint8Array(transferResponse.result.buffer).join() === "3,1,4,1,5",
+        "returned ArrayBuffer contents changed",
+    );
+    check(replyBuffer.byteLength === 0, "response ArrayBuffer was copied");
+
+    const notice = await new Promise((resolve) => {
+        dispatch.on("notice", resolve);
+        channel.port1.postMessage({ type: "notice", payload: { source: "browser" } });
+    });
+    check(notice.source === "browser", "unexpected broadcast");
+
+    let deliveredAfterClose = false;
+    await new Promise((resolve) => {
+        dispatch.on("shutdown", () => {
+            dispatch.close();
+            resolve();
+        });
+        dispatch.on("shutdown", () => { deliveredAfterClose = true; });
+        channel.port1.postMessage({ type: "shutdown" });
+    });
+    check(!deliveredAfterClose, "broadcast continued after client shutdown");
+    stop();
+    channel.port1.close();
+    channel.port2.close();
+    const closed = await dispatch({ type: "sum" });
+    check(!closed.ok && closed.info?.closed === true, "closed client accepted a request");
+    output.textContent = "PASS\nMessageChannel clone failure recovery, request/reply, local abort, transfer, broadcast, and shutdown";
+} catch (error) {
+    output.textContent = "FAIL\n" + (error?.stack || error);
+    document.title = "HermesHandler browser smoke failed";
+}
+</script>

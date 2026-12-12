@@ -40,13 +40,28 @@ for (const file of files) {
     }
 }
 
+const runnable = resolve(examplesDir, "transports", "postmessage-messagechannel.js");
+const sample = spawnSync(process.execPath, [runnable], {
+    cwd: rootDir,
+    timeout: 10_000,
+    encoding: "utf8",
+    shell: false,
+});
+if (sample.error || sample.status !== 0) {
+    failures.push({
+        file: relative(rootDir, runnable),
+        detail: sample.error?.message ??
+            [sample.stderr.trim(), sample.stdout.trim(), `Node exited with status ${sample.status}`].find(Boolean),
+    });
+}
+
 if (failures.length > 0) {
-    console.error(`Example syntax failures (${failures.length}):`);
+    console.error(`Example failures (${failures.length}):`);
     for (const failure of failures) {
         console.error(`\n- ${failure.file}`);
         if (failure.detail) console.error(failure.detail);
     }
     process.exitCode = 1;
 } else {
-    console.log(`Example syntax OK (${files.length} JavaScript files checked).`);
+    console.log(`Examples OK (${files.length} JavaScript files checked, MessageChannel sample ran).`);
 }

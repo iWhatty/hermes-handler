@@ -30,22 +30,23 @@
 
 /**
  * @typedef {Object} PostMessageTransportOptions
- * @property {Record<string, any>} [outbound]
+ * @property {Record<string, any> | undefined} [outbound]
  *   Fields merged onto every outbound message (alongside the canonical
  *   `{ type, payload, requestId }` envelope).
- * @property {Record<string, any>} [inbound]
+ * @property {Record<string, any> | undefined} [inbound]
  *   Fields the inbound message must match. If any key disagrees, the
  *   message is dropped silently. Useful for filtering out cross-extension
  *   chatter on `window.postMessage`.
- * @property {string} [targetOrigin='*']
+ * @property {string | undefined} [targetOrigin='*']
  *   `window.postMessage` targetOrigin. Defaults to '*' (matches the
  *   pre-adapter manual usage). Restrict in production.
- * @property {(MessageEvent: any) => boolean} [filter]
+ * @property {((event: any) => boolean) | undefined} [filter]
  *   Extra inbound predicate. Returns true to accept. Composes with
  *   `inbound`.
  */
 
 import { defineTransport } from "./_base.js";
+import { toErrorString } from "../internal/errors.js";
 import { getTransferList, setTransferList } from "../internal/transfer.js";
 
 /**
@@ -172,14 +173,14 @@ export function postMessageTransport(target, opts = {}) {
 
 /**
  * @typedef {Object} ServePostMessageOptions
- * @property {Record<string, any>} [outbound]
+ * @property {Record<string, any> | undefined} [outbound]
  *   Fields merged onto every outbound response envelope.
- * @property {Record<string, any>} [inbound]
+ * @property {Record<string, any> | undefined} [inbound]
  *   Fields an inbound request must match; mismatches are dropped
  *   silently. Mirror of `postMessageTransport`'s discriminators.
- * @property {string} [targetOrigin='*']
+ * @property {string | undefined} [targetOrigin='*']
  *   Window#postMessage targetOrigin for responses. Restrict in production.
- * @property {(event: any) => boolean} [filter]
+ * @property {((event: any) => boolean) | undefined} [filter]
  *   Extra inbound predicate. Returns true to accept.
  */
 
@@ -245,6 +246,17 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
         postMessageToEndpoint(endpoint, enveloped, targetOrigin, transfer, isWindow);
     };
 
+    /**
+     * Send one error without the original result or transfer list.
+     * @param {any} requestId
+     * @param {string} error
+     */
+    const replyError = (requestId, error) => {
+        try {
+            reply({ ok: false, error, requestId }, []);
+        } catch { /* a disconnected endpoint cannot receive the fallback */ }
+    };
+
     /** @param {any} event */
     const listener = (event) => {
         const data = event.data;
@@ -257,22 +269,19 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
         if (filter && !filter(event)) return;
 
         const msg = stripInboundDiscriminators(data, inboundKeys);
+        const { requestId } = msg;
 
         let dispatchPromise;
         try {
             dispatchPromise = Promise.resolve(hermes.dispatch(msg, { endpoint, event }));
         } catch (err) {
-            if (msg.requestId !== undefined) {
-                reply({
-                    ok: false,
-                    error: `servePostMessage: dispatch threw (${err instanceof Error ? err.message : String(err)})`,
-                    requestId: msg.requestId,
-                }, []);
+            if (requestId !== undefined) {
+                replyError(requestId, `servePostMessage: dispatch threw (${toErrorString(err)})`);
             }
             return;
         }
 
-        if (msg.requestId === undefined) {
+        if (requestId === undefined) {
             // Dispatch still runs for fire-and-forget messages, but any
             // rejection belongs to the serving boundary and must be consumed.
             dispatchPromise.catch(() => {});
@@ -280,25 +289,21 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
         }
 
         dispatchPromise.then((envelope) => {
-            let correlated = envelope;
-            if (
-                envelope &&
-                typeof envelope === "object" &&
-                !("requestId" in envelope)
-            ) {
+            try {
                 const transfer = getTransferList(envelope);
-                correlated = { ...envelope, requestId: msg.requestId };
-                setTransferList(correlated, transfer);
+                if (envelope && typeof envelope === "object" && !("requestId" in envelope)) {
+                    envelope = { ...envelope, requestId };
+                    setTransferList(envelope, transfer);
+                }
+                reply(envelope, transfer);
+            } catch {
+                // A DataCloneError can contain the uncloneable value itself.
+                replyError(requestId, "servePostMessage: reply failed");
             }
-            reply(correlated, getTransferList(correlated));
         }, (err) => {
             // Defensive: HermesHandler.dispatch resolves error envelopes
             // rather than rejecting, but a dispatch-shaped stand-in might not.
-            reply({
-                ok: false,
-                error: `servePostMessage: dispatch rejected (${err instanceof Error ? err.message : String(err)})`,
-                requestId: msg.requestId,
-            }, []);
+            replyError(requestId, `servePostMessage: dispatch rejected (${toErrorString(err)})`);
         });
     };
 

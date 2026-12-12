@@ -119,13 +119,10 @@ Type changes require the same compatibility care as runtime changes. Making an o
 
 ## Contributor workflow
 
-Use Corepack with the pinned pnpm version:
+Run the full contributor checks with the pinned pnpm version:
 
 ```sh
-corepack pnpm test
-corepack pnpm run lint
-corepack pnpm run build
-corepack pnpm pack --dry-run
+corepack pnpm run verify
 ```
 
 Behavior changes need focused tests and the full suite. Public export or type changes also need built-package consumer coverage. Treat `dist/` as generated output and never publish or bump the npm version unless explicitly requested.

@@ -60,6 +60,82 @@ describe("HermesHandler", () => {
         await expect(hermes.dispatch({ type: "ping" })).resolves.toEqual({ ok: true, result: "pong" });
     });
 
+    it("registerMany validates additions and replacements before mutating the router", async () => {
+        const hermes = new HermesHandler({ ping: () => "old", keep: () => "kept" });
+
+        expect(() => hermes.registerMany({
+            added: () => "new",
+            ping: () => "replacement",
+            invalid: 42,
+        })).toThrow(/must be a function or/);
+
+        expect(hermes.types()).toEqual(["ping", "keep"]);
+        expect(hermes.has("added")).toBe(false);
+        await expect(hermes.dispatch({ type: "ping" })).resolves.toEqual({ ok: true, result: "old" });
+    });
+
+    it("registerMany reads each handler entry once while validating a batch", () => {
+        const hermes = new HermesHandler();
+        let reads = 0;
+        const entry = {
+            get handler() {
+                reads += 1;
+                return () => "ok";
+            },
+        };
+
+        hermes.registerMany({ getter: entry });
+
+        expect(reads).toBe(1);
+        expect(hermes.has("getter")).toBe(true);
+    });
+
+    it("registerMany preserves overridden register semantics and rolls back on failure", () => {
+        class CustomHandler extends HermesHandler {
+            calls = [];
+
+            register(type, entry) {
+                this.calls.push(type);
+                if (type === "boom") throw new Error("custom registration failed");
+                super.register(`custom:${type}`, entry);
+            }
+        }
+
+        const hermes = new CustomHandler({ existing: () => "existing" });
+
+        expect(() => hermes.registerMany({
+            first: () => "first",
+            boom: () => "boom",
+        })).toThrow("custom registration failed");
+
+        expect(hermes.calls).toEqual(["first", "boom"]);
+        expect(hermes.types()).toEqual(["existing"]);
+
+        hermes.registerMany({ first: () => "first" });
+        expect(hermes.types()).toEqual(["existing", "custom:first"]);
+    });
+
+    it("registerMany validates before calling an overridden register", () => {
+        class CustomHandler extends HermesHandler {
+            calls = 0;
+
+            register(type, entry) {
+                this.calls += 1;
+                super.register(type, entry);
+            }
+        }
+
+        const hermes = new CustomHandler({ existing: () => "existing" });
+
+        expect(() => hermes.registerMany({
+            first: () => "first",
+            invalid: 42,
+        })).toThrow(/must be a function or/);
+
+        expect(hermes.calls).toBe(0);
+        expect(hermes.types()).toEqual(["existing"]);
+    });
+
     it("unregister removes routing and tolerates repeated or missing removals", async () => {
         const hermes = new HermesHandler({ ping: () => "pong", keep: () => "kept" });
 
@@ -147,6 +223,40 @@ describe("HermesHandler", () => {
             result: { sourceCandidates },
             info: { diagnostics, warnings }
         });
+    });
+
+    it.each([true, false])("reads each response field once when preserving diagnostics (ok: %s)", async (ok) => {
+        const values = { ok, ...(ok ? { result: 42 } : { error: "failed" }), info: { elapsed: 7 }, count: 3 };
+        const reads = new Set();
+        const payload = {};
+        for (const [key, value] of Object.entries(values)) {
+            Object.defineProperty(payload, key, {
+                enumerable: true,
+                get() {
+                    if (reads.has(key)) throw new Error("repeated read: " + key);
+                    reads.add(key);
+                    return value;
+                },
+            });
+        }
+        const router = new HermesHandler({ ping: () => payload }, { logger: null });
+        await expect(router.dispatch({ type: "ping" })).resolves.toEqual({
+            ok,
+            ...(ok ? { result: 42 } : { error: "failed" }),
+            info: { handlerInfo: { elapsed: 7 }, count: 3 },
+        });
+    });
+
+    it("preserves inherited names as ordinary diagnostic fields", async () => {
+        const details = { ["__proto__"]: { source: "worker" }, constructor: "custom", count: 2 };
+        const router = new HermesHandler({
+            ping: () => ({ ok: false, error: "failed", ...details }),
+        }, { logger: null });
+
+        const { info } = await router.dispatch({ type: "ping" });
+        expect(Object.getPrototypeOf(info)).toBe(Object.prototype);
+        expect(Object.hasOwn(info, "__proto__")).toBe(true);
+        expect(info).toEqual(details);
     });
 
     it("normalizes ok:true shorthand fields as the success result", async () => {
@@ -379,6 +489,53 @@ describe("HermesHandler", () => {
 
         expect(res.ok).toBe(true);
         expect(res.result).toBe("via-send");
+    });
+
+    it.each(["return", "throw"])("keeps a sent response across a later handler %s and middleware rewrite", async (outcome) => {
+        const buffer = new ArrayBuffer(4);
+        const hermes = new HermesHandler({
+            sendFirst: (_msg, ctx) => {
+                ctx.transfer(buffer);
+                ctx.send({ ok: true, result: buffer });
+                if (outcome === "throw") throw new Error("too late");
+                return "late return";
+            },
+        }, { logger: null });
+
+        let observed;
+        let signal;
+        hermes.use(async (_msg, ctx, next) => {
+            observed = await next();
+            signal = ctx.signal;
+            return "middleware rewrite";
+        });
+
+        const reply = await hermes.dispatch({ type: "sendFirst", requestId: "first" });
+        expect(reply).toBe(observed);
+        expect(reply).toEqual({ ok: true, result: buffer, requestId: "first" });
+        expect(Object.isFrozen(reply)).toBe(true);
+        expect(getTransferList(reply)[0]).toBe(buffer);
+        expect(signal.aborted).toBe(true);
+    });
+
+    it("preserves a frozen correlated fallback when the first send cannot be normalized", async () => {
+        const router = new HermesHandler({
+            broken: (_msg, ctx) => ctx.send({
+                get ok() {
+                    ctx.send("too late");
+                    throw new Error("unreadable response");
+                },
+            }),
+        }, { logger: null });
+        let observed;
+        router.use(async (_msg, _ctx, next) => {
+            observed = await next();
+            return "replacement";
+        });
+        const reply = await router.dispatch({ type: "broken", requestId: "r1" });
+        expect(reply).toBe(observed);
+        expect(Object.isFrozen(reply)).toBe(true);
+        expect(reply).toEqual({ ok: false, error: "No response", requestId: "r1" });
     });
 
     it("ignores multiple ctx.send calls and keeps first response", async () => {
