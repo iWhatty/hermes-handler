@@ -58,8 +58,15 @@ export function chromeRuntimeTransport(opts = {}) {
     const ensureListener = () => {
         if (listenerAttached) return;
         attachedListener = fanout;
-        r.runtime.onMessage.addListener(attachedListener);
-        listenerAttached = true;
+        try {
+            r.runtime.onMessage.addListener(attachedListener);
+            listenerAttached = true;
+        } catch (setupError) {
+            const failedListener = attachedListener;
+            attachedListener = null;
+            try { r.runtime.onMessage.removeListener(failedListener); } catch { /* preserve setupError */ }
+            throw setupError;
+        }
     };
 
     const detachListenerIfUnused = () => {
@@ -116,7 +123,12 @@ export function chromeRuntimeTransport(opts = {}) {
     /** @param {(msg: any) => void} handler */
     const subscribe = (handler) => {
         handlers.add(handler);
-        ensureListener();
+        try {
+            ensureListener();
+        } catch (setupError) {
+            handlers.delete(handler);
+            throw setupError;
+        }
         let subscribed = true;
         return () => {
             if (!subscribed) return;

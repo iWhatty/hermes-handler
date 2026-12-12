@@ -133,6 +133,44 @@ describe("chromeRuntimeTransport", () => {
         expect(runtime._listenerCount()).toBe(0);
     });
 
+    it("rolls back a failed listener attachment before a later subscription", () => {
+        const listeners = new Set();
+        const setupError = new Error("listener setup failed");
+        let failNextAdd = true;
+        const runtime = {
+            runtime: {
+                onMessage: {
+                    addListener: (listener) => {
+                        if (failNextAdd) {
+                            failNextAdd = false;
+                            throw setupError;
+                        }
+                        listeners.add(listener);
+                    },
+                    removeListener: (listener) => listeners.delete(listener),
+                },
+                sendMessage: () => {},
+            },
+            _fanout: (message) => {
+                for (const listener of listeners) listener(message);
+            },
+        };
+        const transport = chromeRuntimeTransport({ runtime });
+        const staleHandler = vi.fn();
+
+        expect(() => transport.subscribe(staleHandler)).toThrow(setupError);
+        expect(listeners.size).toBe(0);
+
+        const activeHandler = vi.fn();
+        const unsubscribe = transport.subscribe(activeHandler);
+        runtime._fanout({ type: "ping" });
+
+        expect(staleHandler).not.toHaveBeenCalled();
+        expect(activeHandler).toHaveBeenCalledTimes(1);
+        unsubscribe();
+        expect(listeners.size).toBe(0);
+    });
+
     it("throws when no runtime is available", () => {
         expect(() => chromeRuntimeTransport({ runtime: null })).toThrow(/runtime/);
     });
