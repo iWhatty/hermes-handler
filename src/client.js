@@ -154,35 +154,22 @@ export function createHermesClient(opts) {
     function dispatch(req) {
         if (closed) return Promise.resolve(closedResponse());
 
-        let request;
         let type;
-        try {
-            request = req || /** @type {HermesClientRequest} */ ({});
-            type = request.type;
-        } catch (err) {
-            if (closed) return Promise.resolve(closedResponse());
-            return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
-                ok: false,
-                error: `Hermes client: request fields could not be read (${toErrorString(err)})`,
-            }));
-        }
-
-        // Request accessors are user code and may close the client
-        // reentrantly. Stop before validating or reading any more fields.
-        if (closed) return Promise.resolve(closedResponse());
-
-        if (typeof type !== "string" || type.length === 0) {
-            return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
-                ok: false,
-                error: "Hermes client: request.type must be a non-empty string",
-            }));
-        }
-
         let payload;
         let timeoutMs;
         let signal;
         let transfer;
         try {
+            // Request getters can throw or close the client during setup.
+            const request = req || /** @type {HermesClientRequest} */ ({});
+            type = request.type;
+            if (closed) return Promise.resolve(closedResponse());
+            if (typeof type !== "string" || type.length === 0) {
+                return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
+                    ok: false,
+                    error: "Hermes client: request.type must be a non-empty string",
+                }));
+            }
             payload = request.payload;
             timeoutMs = request.timeoutMs;
             signal = request.signal;
