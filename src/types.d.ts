@@ -124,22 +124,19 @@ export type Routes<M extends HermesHandlerMap> = {
 };
 
 type StrictMessageOf<E> =
-    E extends (...args: infer A) => any
-        ? A extends [infer M, ...any[]] ? M : undefined
-        : E extends { handler: (...args: infer A) => any }
-            ? A extends [infer M, ...any[]] ? M : undefined
-            : undefined;
+    E extends (...args: infer A) => any ? A[0]
+        : E extends { handler: (...args: infer A) => any } ? A[0] : never;
 
-type StrictRequestOf<E> =
-    [StrictMessageOf<E>] extends [undefined] ? never
-        : StrictMessageOf<E> extends { payload: infer P } ? P
-            : StrictMessageOf<E> extends { payload?: infer P } ? P | undefined
-                : never;
+// Indexed access keeps the undefined in an optional property. Only
+// messages that declare a payload key can supply one.
+type StrictRequestOf<M> = M extends unknown
+    ? "payload" extends keyof M ? M["payload"] : never
+    : never;
 
 /** Derive a route table that records no, optional, and required payloads. */
 export type StrictRoutes<M extends HermesHandlerMap> = {
     [K in keyof M]: {
-        request: StrictRequestOf<M[K]>;
+        request: StrictRequestOf<StrictMessageOf<M[K]>>;
         response: HermesResponseOf<M[K]>;
     };
 };
@@ -276,10 +273,7 @@ export type StrictHermesClientRequest<
     R extends Record<string, { request: unknown; response: unknown }>,
     K extends keyof R & string = keyof R & string,
 > = K extends keyof R
-    ? { type: K } & StrictPayloadRequest<R[K]["request"]> & Pick<
-        HermesClientRequest<unknown, K>,
-        "timeoutMs" | "signal" | "transfer"
-    >
+    ? Omit<HermesClientRequest<unknown, K>, "payload"> & StrictPayloadRequest<R[K]["request"]>
     : never;
 
 /**
@@ -289,22 +283,10 @@ export type StrictHermesClientRequest<
  */
 export interface StrictHermesClient<
     R extends Record<string, { request: unknown; response: unknown }>,
-> {
+> extends Pick<HermesClient<R>, "on" | "off" | "close"> {
     <K extends keyof R & string>(
         req: StrictHermesClientRequest<R, K>,
     ): Promise<HermesResponse<R[K]["response"]>>;
-
-    on(
-        type: string,
-        handler: (payload: unknown, msg: unknown) => void,
-    ): () => void;
-
-    off(
-        type: string,
-        handler: (payload: unknown, msg: unknown) => void,
-    ): void;
-
-    close(): void;
 }
 
 /** Derive a route table type from a HermesHandler instance. */

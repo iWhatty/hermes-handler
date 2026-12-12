@@ -12,7 +12,7 @@ import {
     type CreateHermesClientOptions,
     type HermesClientResponse,
     type RoutesOf,
-    type StrictHermesClient as SubpathStrictHermesClient,
+    type StrictRoutes,
 } from "hermes-handler/client";
 import { classifySender, createGuard, defineBoundary } from "hermes-handler/guard";
 import {
@@ -106,10 +106,13 @@ void queuedClient;
 void asyncClient;
 void clientResponse;
 
-type SubpathStrictRoutes = ConsumerStrictRoutes;
-const subpathStrict: SubpathStrictHermesClient<SubpathStrictRoutes> =
-    createHermesClient<SubpathStrictRoutes, "strict">(transport);
-void subpathStrict;
+const handlers = {
+    ping: (_msg: {}) => "pong" as const,
+    search: (msg?: { payload?: { query: string } }) => msg?.payload?.query,
+    save: { handler: async (msg: { payload: { id: string } }) => msg.payload.id },
+};
+type SubpathStrictRoutes = StrictRoutes<typeof handlers>;
+const subpathStrict = createHermesClient<SubpathStrictRoutes, "strict">(transport);
 
 type ConsumerStrictRoutes = {
     ping: { request: never; response: "pong" };
@@ -125,6 +128,20 @@ const consumerStrictRequest: StrictHermesClientRequest<ConsumerStrictRoutes, "sa
 void consumerStrictRequest;
 
 async function checkStrictConsumer() {
+    await subpathStrict({ type: "ping" });
+    // @ts-expect-error an empty message has no payload key
+    await subpathStrict({ type: "ping", payload: true });
+    await subpathStrict({ type: "search" });
+    await subpathStrict({ type: "search", payload: { query: "item" } });
+    // @ts-expect-error a configured handler still requires its payload
+    await subpathStrict({ type: "save" });
+    // @ts-expect-error a search payload cannot be paired with save
+    await subpathStrict({ type: "save", payload: { query: "item" } });
+    const result: HermesResponse<string> = await subpathStrict({
+        type: "save", payload: { id: "item" }, transfer: [], timeoutMs: 100,
+    });
+    void result;
+
     await consumerStrict({ type: "ping" });
     // @ts-expect-error public strict client rejects payload on ping
     await consumerStrict({ type: "ping", payload: true });

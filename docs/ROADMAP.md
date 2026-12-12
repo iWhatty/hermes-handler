@@ -33,10 +33,10 @@ The client lifecycle currently needs only an explicit `open`/`closed` state and 
 
 ## Type Safety
 
-The current client request types are intentionally permissive about omitted payloads. Tightening them in place could break TypeScript consumers.
+The default client accepts omitted payloads for compatibility. Applications can
+opt into [strict client payload checks](TYPESCRIPT.md#require-payloads-by-route).
 
-- Add opt-in strict client types that distinguish routes with no payload, an optional payload, and a required payload.
-- Exercise those types against the public package entry points.
+- Maintain coverage for both client modes through the public package entry points.
 - Gather migration feedback from existing applications before considering strict payload typing as the default in a future major version.
 
 ## General JavaScript Direction

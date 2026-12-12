@@ -59,12 +59,13 @@ if (response.ok) {
 
 `result` remains optional because the public success envelope permits successful responses without a result.
 
-## Current payload behavior
+## Payloads by default
 
-Route names and supplied payload shapes are checked. Payload presence is intentionally permissive today: `payload` is optional in the existing message and client request declarations, even for a handler whose message parameter contains a required payload.
+The default client checks route names and supplied payload shapes. It accepts
+an omitted `payload` even when the handler declares a required one.
 
 ```ts
-await client({ type: "echo" }); // currently accepted
+await client({ type: "echo" }); // accepted by the default client
 
 await client({
   type: "echo",
@@ -73,7 +74,45 @@ await client({
 });
 ```
 
-Applications that require payload presence should validate it at their boundary or in the handler. Do not rely on the current type declarations to enforce presence.
+## Require payloads by route
+
+Enable `strictNullChecks` in TypeScript. Use `StrictRoutes` to retain the
+distinction between a handler with no payload, an optional payload and a
+required payload. Pass `"strict"` as the second type argument to the client
+factory. This works from either entry point.
+
+```ts
+import { createHermesClient, type StrictRoutes } from "hermes-handler/client";
+
+const routes = {
+  ping: () => "pong" as const,
+  list: (msg: { payload?: { limit: number } }) => msg.payload?.limit ?? 10,
+  echo: (msg: { payload: { value: string } }) => msg.payload.value,
+};
+
+type Api = StrictRoutes<typeof routes>;
+const strictClient = createHermesClient<Api, "strict">(transport);
+
+await strictClient({ type: "ping" });
+await strictClient({ type: "list" });
+await strictClient({ type: "list", payload: { limit: 5 } });
+const reply = await strictClient({ type: "echo", payload: { value: "hi" } });
+if (reply.ok) reply.result?.toUpperCase();
+
+// @ts-expect-error echo requires a payload
+await strictClient({ type: "echo" });
+// @ts-expect-error ping takes no payload
+await strictClient({ type: "ping", payload: 1 });
+```
+
+For a manually written route table, use `request: never` for no payload,
+`request: P | undefined` for an optional payload and `request: P` for a
+required payload when `P` excludes `undefined`. Use `StrictHermesClient<Api>`
+to type a client parameter and `StrictHermesClientRequest<Api>` to type a
+request before dispatch.
+
+These checks apply at compile time. Validate messages from other contexts
+before relying on their contents at runtime.
 
 ## Custom guard refusals
 

@@ -318,6 +318,10 @@ dispatch.close();
 
 `createHermesClient` defaults to a 5000 ms timeout. `defaultTimeoutMs` sets the client default; each dispatch can override it with `timeoutMs`. Non-positive or non-finite values disable the client timeout. A timeout or `AbortSignal` settles the local request; it does not cancel the remote handler. The client has no logger option.
 
+TypeScript users can [require payloads by route](docs/TYPESCRIPT.md#require-payloads-by-route)
+with `createHermesClient<StrictRoutes<typeof handlers>, "strict">(transport)`.
+Existing clients still accept omitted payloads.
+
 Try the [MessageChannel sample](examples/transports/README.md#run-the-messagechannel-sample)
 to see how a server can finish work after the caller aborts.
 
