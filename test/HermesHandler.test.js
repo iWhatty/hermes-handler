@@ -225,6 +225,28 @@ describe("HermesHandler", () => {
         });
     });
 
+    it.each([true, false])("reads each response field once when preserving diagnostics (ok: %s)", async (ok) => {
+        const values = { ok, ...(ok ? { result: 42 } : { error: "failed" }), info: { elapsed: 7 }, count: 3 };
+        const reads = new Set();
+        const payload = {};
+        for (const [key, value] of Object.entries(values)) {
+            Object.defineProperty(payload, key, {
+                enumerable: true,
+                get() {
+                    if (reads.has(key)) throw new Error("repeated read: " + key);
+                    reads.add(key);
+                    return value;
+                },
+            });
+        }
+        const router = new HermesHandler({ ping: () => payload }, { logger: null });
+        await expect(router.dispatch({ type: "ping" })).resolves.toEqual({
+            ok,
+            ...(ok ? { result: 42 } : { error: "failed" }),
+            info: { handlerInfo: { elapsed: 7 }, count: 3 },
+        });
+    });
+
     it("normalizes ok:true shorthand fields as the success result", async () => {
         const sourceCandidates = ["content.js", "background.js"];
         const hermes = new HermesHandler({
@@ -482,6 +504,26 @@ describe("HermesHandler", () => {
         expect(Object.isFrozen(reply)).toBe(true);
         expect(getTransferList(reply)[0]).toBe(buffer);
         expect(signal.aborted).toBe(true);
+    });
+
+    it("preserves a frozen correlated fallback when the first send cannot be normalized", async () => {
+        const router = new HermesHandler({
+            broken: (_msg, ctx) => ctx.send({
+                get ok() {
+                    ctx.send("too late");
+                    throw new Error("unreadable response");
+                },
+            }),
+        }, { logger: null });
+        let observed;
+        router.use(async (_msg, _ctx, next) => {
+            observed = await next();
+            return "replacement";
+        });
+        const reply = await router.dispatch({ type: "broken", requestId: "r1" });
+        expect(reply).toBe(observed);
+        expect(Object.isFrozen(reply)).toBe(true);
+        expect(reply).toEqual({ ok: false, error: "No response", requestId: "r1" });
     });
 
     it("ignores multiple ctx.send calls and keeps first response", async () => {

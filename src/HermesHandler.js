@@ -231,7 +231,7 @@ function composeMiddleware(middleware, terminal, msg, ctx, onMiddlewareError) {
  * @param {string} type
  * @param {any} msg
  * @param {HermesContext} ctx
- * @param {{ sent: boolean, value: HermesResponse<any> }} reply
+ * @param {{ value: HermesResponse<any> | undefined }} reply
  * @returns {Promise<HermesResponse<any>>}
  */
 async function invokeRoute(router, type, msg, ctx, reply) {
@@ -245,14 +245,14 @@ async function invokeRoute(router, type, msg, ctx, reply) {
             effectiveTimeout,
             () => new Error(`Handler ${type} timed out (${effectiveTimeout} ms)`),
         );
-        if (reply.sent) return reply.value;
+        if (reply.value) return reply.value;
         if (maybeReturn === undefined) {
             return { ok: false, error: `Handler ${type} returned no response` };
         }
         return normalizePayload(maybeReturn, router._logger);
     } catch (err) {
         safeLog(router._logger, "error", `[Hermes] Handler error for ${type}:`, err);
-        if (reply.sent) return reply.value;
+        if (reply.value) return reply.value;
         return router._errorEnvelope(err, msg, ctx);
     }
 }
@@ -552,10 +552,8 @@ export class HermesHandler {
         // Cooperative cancellation: handlers MAY honor ctx.signal
         const abortContext = createDispatchAbortContext();
 
-        const reply = {
-            sent: false,
-            value: freezeNormalized({ ok: false, error: "No response" }, this._logger, reqId),
-        };
+        /** @type {{ sent: boolean, value: HermesResponse<any> | undefined }} */
+        const reply = { sent: false, value: undefined };
 
         /** @type {Transferable[]} */
         const transferables = [];
@@ -576,7 +574,13 @@ export class HermesHandler {
 
                 // Claim the first reply before normalization can invoke user code.
                 reply.sent = true;
-                reply.value = freezeNormalized(payload, this._logger, reqId);
+                try {
+                    reply.value = freezeNormalized(payload, this._logger, reqId);
+                } catch (err) {
+                    // Middleware observing next() must see the same frozen fallback.
+                    reply.value = freezeNormalized({ ok: false, error: "No response" }, this._logger, reqId);
+                    throw err;
+                }
             },
             // Collect Transferables for the response. The list rides
             // OUTSIDE the (frozen) envelope in a WeakMap — see
@@ -622,8 +626,9 @@ export class HermesHandler {
 
         // Error envelopes can carry transfer metadata too when a handler
         // transferred a value before throwing.
-        if (transferables.length > 0) setTransferList(reply.value, transferables);
-        return reply.value;
+        const response = /** @type {HermesResponse<any>} */ (reply.value);
+        if (transferables.length > 0) setTransferList(response, transferables);
+        return response;
     }
 
     /**
