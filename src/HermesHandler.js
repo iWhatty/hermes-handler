@@ -555,8 +555,8 @@ export class HermesHandler {
         /** @type {{ sent: boolean, value: HermesResponse<any> | undefined }} */
         const reply = { sent: false, value: undefined };
 
-        /** @type {Transferable[]} */
-        const transferables = [];
+        /** @type {Transferable[]|undefined} */
+        let transferables;
 
         const ctx = {
             sender,
@@ -588,7 +588,7 @@ export class HermesHandler {
             // envelope just before _dispatch returns.
             transfer: (/** @type {Transferable[]} */ ...items) => {
                 for (const item of items) {
-                    if (item != null) transferables.push(item);
+                    if (item != null) (transferables ??= []).push(item);
                 }
             }
 
@@ -627,7 +627,7 @@ export class HermesHandler {
         // Error envelopes can carry transfer metadata too when a handler
         // transferred a value before throwing.
         const response = /** @type {HermesResponse<any>} */ (reply.value);
-        if (transferables.length > 0) setTransferList(response, transferables);
+        if (transferables?.length) setTransferList(response, transferables);
         return response;
     }
 
