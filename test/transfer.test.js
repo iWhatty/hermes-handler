@@ -111,6 +111,23 @@ describe("postMessageTransport worker-shaped events", () => {
 });
 
 describe("postMessageTransport transfer forwarding", () => {
+    it("uses the worker overload on self even though it has a location", () => {
+        const post = vi.fn();
+        vi.stubGlobal("location", {});
+        vi.stubGlobal("postMessage", post);
+        vi.stubGlobal("addEventListener", vi.fn());
+        try {
+            const transport = postMessageTransport(globalThis);
+            const request = { type: "op", requestId: "r1" };
+            const transfer = [new ArrayBuffer(8)];
+            transport.send(request);
+            transport.send(request, transfer);
+            expect(post.mock.calls).toStrictEqual([[request], [request, transfer]]);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("keeps the target origin and transfer list in the Window argument positions", async () => {
         const endpoint = {
             location: {},

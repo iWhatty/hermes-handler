@@ -133,10 +133,9 @@ export function postMessageTransport(target, opts = {}) {
         throw new TypeError("postMessageTransport: target must have addEventListener()");
     }
 
-    // Window#postMessage takes (msg, targetOrigin). MessagePort/Worker take
-    // just (msg). Window has a `location` property; MessagePort doesn't.
-    // Cache the branch at construction time so send() stays hot.
-    const isWindow = "location" in target || target === globalThis;
+    // A worker's own global has a location but no document. Keep the
+    // location probe for other windows, including cross-origin targets.
+    const isWindow = target === globalThis ? "document" in target : "location" in target;
 
     /**
      * @param {any} msg
@@ -230,9 +229,6 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
 
     // Window#postMessage takes (msg, targetOrigin[, transfer]); everything
     // else (worker global, Worker, MessagePort) takes (msg[, transfer]).
-    // NOTE: can't reuse the client transport's `"location" in target` probe —
-    // worker globals have a WorkerLocation, so it false-positives there.
-    // `document` exists only on real Windows.
     const isWindow = (typeof Window !== "undefined" && endpoint instanceof Window) || "document" in endpoint;
 
     /**

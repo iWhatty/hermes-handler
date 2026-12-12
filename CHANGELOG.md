@@ -4,6 +4,7 @@ What changed for people using the package, per release. Entries before 1.1.0 wer
 
 ## Unreleased
 
+- Clients using `postMessageTransport(self)` inside a Web Worker can now send requests and transfer buffers to the main thread.
 - Pending calls now keep their closed-client error if transport cleanup aborts them during `close()`.
 - `servePostMessage` now tries to return a correlated error when a reply cannot be cloned or transferred.
 - **Behaviour change:** Chrome replies with a missing or incorrect request ID now fail the original call. Direct replies to fire-and-forget sends no longer trigger subscribers.
