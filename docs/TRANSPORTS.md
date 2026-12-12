@@ -29,6 +29,11 @@ const response = await dispatch({
 
 After a successful transferring send, the sender must treat transferred buffers as detached. Router handlers can call `ctx.transfer(value)` to transfer response objects back.
 
+If cloning or transferring a reply throws, `servePostMessage` tries once to
+send a plain error with the original request ID and no transfer list. It
+does not run the handler again. A disconnected port may drop both messages,
+so keep a client timeout or abort signal for requests that must settle.
+
 `AbortSignal` and client timeout stop the local caller from waiting. They do not cancel remote work. A remote cancellation protocol must be modeled as its own message if the operation needs cooperative cancellation.
 
 For fire-and-forget delivery, call the transport directly without a `requestId`:

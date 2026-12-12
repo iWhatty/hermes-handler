@@ -23,6 +23,7 @@ try {
             return "incremented";
         },
         count: () => increments,
+        uncloneable: () => ({ callback: () => {} }),
         transfer: (message, ctx) => {
             replyBuffer = message.payload.buffer;
             ctx.transfer(replyBuffer);
@@ -35,6 +36,8 @@ try {
         defaultTimeoutMs: 1000,
     });
 
+    const failed = await dispatch({ type: "uncloneable" });
+    check(!failed.ok && failed.error === "servePostMessage: reply failed", "missing clone failure reply");
     const sum = await dispatch({ type: "sum", payload: { left: 19, right: 23 } });
     check(sum.ok && sum.result === 42, "sum response was " + JSON.stringify(sum));
 
@@ -82,7 +85,7 @@ try {
     channel.port2.close();
     const closed = await dispatch({ type: "sum" });
     check(!closed.ok && closed.info?.closed === true, "closed client accepted a request");
-    output.textContent = "PASS\nMessageChannel request/reply, local abort, transfer, broadcast, and shutdown";
+    output.textContent = "PASS\nMessageChannel clone failure recovery, request/reply, local abort, transfer, broadcast, and shutdown";
 } catch (error) {
     output.textContent = "FAIL\n" + (error?.stack || error);
     document.title = "HermesHandler browser smoke failed";

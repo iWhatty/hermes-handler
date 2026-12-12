@@ -247,26 +247,14 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
     };
 
     /**
-     * Post a correlated reply without allowing endpoint failures to escape a
-     * dispatch promise. A plain error has no response transfer and is useful
-     * when the original envelope failed structured cloning or transfer.
-     * @param {any} envelope
-     * @param {Transferable[]} transfer
+     * Send one error without the original result or transfer list.
      * @param {any} requestId
+     * @param {string} error
      */
-    const postReply = (envelope, transfer, requestId) => {
+    const replyError = (requestId, error) => {
         try {
-            reply(envelope, transfer);
-        } catch (replyError) {
-            if (requestId === undefined) return;
-            try {
-                reply({
-                    ok: false,
-                    error: "servePostMessage: reply failed",
-                    requestId,
-                }, []);
-            } catch { /* a disconnected endpoint cannot receive the fallback */ }
-        }
+            reply({ ok: false, error, requestId }, []);
+        } catch { /* a disconnected endpoint cannot receive the fallback */ }
     };
 
     /** @param {any} event */
@@ -281,22 +269,19 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
         if (filter && !filter(event)) return;
 
         const msg = stripInboundDiscriminators(data, inboundKeys);
+        const { requestId } = msg;
 
         let dispatchPromise;
         try {
             dispatchPromise = Promise.resolve(hermes.dispatch(msg, { endpoint, event }));
         } catch (err) {
-            if (msg.requestId !== undefined) {
-                postReply({
-                    ok: false,
-                    error: "servePostMessage: dispatch threw (" + toErrorString(err) + ")",
-                    requestId: msg.requestId,
-                }, []);
+            if (requestId !== undefined) {
+                replyError(requestId, `servePostMessage: dispatch threw (${toErrorString(err)})`);
             }
             return;
         }
 
-        if (msg.requestId === undefined) {
+        if (requestId === undefined) {
             // Dispatch still runs for fire-and-forget messages, but any
             // rejection belongs to the serving boundary and must be consumed.
             dispatchPromise.catch(() => {});
@@ -304,37 +289,21 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
         }
 
         dispatchPromise.then((envelope) => {
-            let correlated = envelope;
-            let transfer = [];
             try {
-                if (
-                    envelope &&
-                    typeof envelope === "object" &&
-                    !("requestId" in envelope)
-                ) {
-                    transfer = getTransferList(envelope);
-                    correlated = { ...envelope, requestId: msg.requestId };
-                    setTransferList(correlated, transfer);
-                } else {
-                    transfer = getTransferList(correlated);
+                const transfer = getTransferList(envelope);
+                if (envelope && typeof envelope === "object" && !("requestId" in envelope)) {
+                    envelope = { ...envelope, requestId };
+                    setTransferList(envelope, transfer);
                 }
+                reply(envelope, transfer);
             } catch {
-                correlated = {
-                    ok: false,
-                    error: "servePostMessage: reply failed",
-                    requestId: msg.requestId,
-                };
-                transfer = [];
+                // A DataCloneError can contain the uncloneable value itself.
+                replyError(requestId, "servePostMessage: reply failed");
             }
-            postReply(correlated, transfer, msg.requestId);
         }, (err) => {
             // Defensive: HermesHandler.dispatch resolves error envelopes
             // rather than rejecting, but a dispatch-shaped stand-in might not.
-            postReply({
-                ok: false,
-                error: "servePostMessage: dispatch rejected (" + toErrorString(err) + ")",
-                requestId: msg.requestId,
-            }, []);
+            replyError(requestId, `servePostMessage: dispatch rejected (${toErrorString(err)})`);
         });
     };
 
