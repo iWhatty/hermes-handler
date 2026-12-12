@@ -2,7 +2,8 @@
 
 [![npm](https://badgen.net/npm/v/hermes-handler)](https://www.npmjs.com/package/hermes-handler)
 [![downloads](https://badgen.net/npm/dm/hermes-handler)](https://www.npmjs.com/package/hermes-handler)
-[![license](https://badgen.net/static/license/AGPL-3.0%20%2B%20terms/blue)](https://github.com/iWhatty/hermes-handler/blob/main/LICENSE)
+[![bundle size](https://deno.bundlejs.com/?q=hermes-handler&badge)](https://bundlejs.com/?q=hermes-handler)
+[![license: source-available](https://badgen.net/static/license/source-available/blue)](https://github.com/iWhatty/hermes-handler/blob/main/LICENSE)
 [![stars](https://badgen.net/github/stars/iWhatty/hermes-handler)](https://github.com/iWhatty/hermes-handler)
 [![types](https://badgen.net/npm/types/hermes-handler)](https://www.npmjs.com/package/hermes-handler)
 
@@ -453,4 +454,7 @@ hermes-handler enforces a predictable and deterministic runtime contract. By sta
 
 ## License
 
-Licensed under AGPL-3.0 with WATT3D Additional Terms. See [LICENSE](./LICENSE) and [ADDITIONAL_TERMS.md](./ADDITIONAL_TERMS.md). Commercial AI/model-training use requires compliance with those terms or a separate WATT3D license. © WATT3D.
+Source-available under the WATT3D Source License (AGPL-3.0 with Additional Terms).
+See [LICENSE](https://github.com/iWhatty/hermes-handler/blob/main/LICENSE) and
+[ADDITIONAL_TERMS.md](https://github.com/iWhatty/hermes-handler/blob/main/ADDITIONAL_TERMS.md)
+for the full terms. © WATT3D.
