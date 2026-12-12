@@ -2,6 +2,13 @@
 
 What changed for people using the package, per release. Entries before 1.1.0 were reconstructed from git history.
 
+## Unreleased
+
+- **Behaviour change:** Requests with a `tabId` now fail if `tabs.sendMessage` is unavailable. They previously went to `runtime.sendMessage` instead.
+- Chrome requests report send failures even when the rejection reason cannot be converted to text.
+- Closing a client from a request getter or `idGen` now settles the request immediately without sending it.
+- `registerMany()` leaves existing routes unchanged when any entry fails validation.
+
 ## 1.3.0 — 2026-11-21
 
 - **Behaviour change:** `defineBoundary` now throws when a `from` entry or `trusted` is not `'any'`, `'page'`, `'extension'` or `'extension:<name>'` (name: letters, digits, `_`, `-`, `.`), naming each bad entry. Such rows, for example `from: 'pages'`, never matched a sender before; `trusted: 'any'` never trusted anyone and is now refused too.

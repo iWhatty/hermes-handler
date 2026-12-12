@@ -56,7 +56,14 @@ const listener = hermes.getListener();
 chrome.runtime.onMessage.addListener(listener);
 ```
 
-Use `tabId` when the client must target a specific tab. Without it, the adapter uses `runtime.sendMessage`. Only the context that owns the handler map should install the router listener; multiple listeners should use HermesHandler ownership gates rather than racing to answer the same request.
+Omit `tabId` to use `runtime.sendMessage`. When you supply a tab ID, including
+`0`, the adapter uses only `tabs.sendMessage`. If that API is unavailable,
+the client resolves the request with `ok: false` and the request ID in
+`info.requestId`. The message stays out of the runtime channel.
+
+Only the context that owns the handler map should install the router listener.
+When several listeners share a runtime, use `ignoreUnknown` or `shouldHandle`
+to decide which messages each listener claims.
 
 ## BroadcastChannel peers
 

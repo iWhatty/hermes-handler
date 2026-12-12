@@ -1,6 +1,6 @@
 # TypeScript
 
-HermesHandler ships declarations for its public package entry points. The most precise generic API currently lives on the root `hermes-handler` entry.
+HermesHandler ships declarations for all public entry points. Both `hermes-handler` and `hermes-handler/client` support typed client dispatch.
 
 ## Infer routes from handlers
 
@@ -74,6 +74,35 @@ await client({
 ```
 
 Applications that require payload presence should validate it at their boundary or in the handler. Do not rely on the current type declarations to enforce presence.
+
+## Custom guard refusals
+
+`guard.check()` returns `null` when it accepts a message. A refusal can come
+from the boundary or your gate. Give a custom refusal a literal `info.code`
+so TypeScript can narrow its metadata without a cast.
+
+```ts
+import { createGuard, defineBoundary } from "hermes-handler/guard";
+
+const boundary = defineBoundary("editor", ["save"], {
+  rules: () => ({ save: { feature: "enhance" } }),
+});
+const guard = createGuard(boundary, () => "page", {
+  gate: (rule) => rule.feature === "enhance" ? {
+    ok: false as const,
+    error: "Enhance is unavailable",
+    info: { code: "FEATURE_HELD" as const, feature: rule.feature },
+  } : null,
+});
+
+const refusal = guard.check("save", {});
+if (refusal?.info.code === "FEATURE_HELD") {
+  console.log(refusal.info.feature);
+}
+```
+
+This inference applies to `guard.check()`. A router using `guard.middleware`
+still returns its standard Hermes response type.
 
 ## Root entry and client subpath
 

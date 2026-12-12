@@ -51,11 +51,30 @@ type AppRoutes = RoutesOf<typeof router>;
 const typedRootClient = createRootClient<AppRoutes>(transport);
 const typedClient = createHermesClient<AppRoutes>(transport);
 const endpoint = /** @type {any} */ ({});
-const boundary = defineBoundary("package-contract", ["ping"] as const);
-const guardedRouter = new HermesHandler(boundary.pair({ ping: () => "pong" as const }));
-guardedRouter.use(createGuard(boundary, (sender) => classifySender(sender, {
+const boundary = defineBoundary("package-contract", ["ping"] as const, {
+    rules: () => ({ ping: { feature: "enhance" } }),
+});
+const guardedRouter = new HermesHandler(boundary.pair({ ping: () => "pong" as const }), {
+    shouldHandle: boundary.owns,
+});
+const guard = createGuard(boundary, (sender) => classifySender(sender, {
     origin: "chrome-extension://test/",
-})).middleware);
+}), {
+    gate: (rule) => rule.feature === "enhance" ? {
+        ok: false as const,
+        error: "Enhance is unavailable",
+        info: { code: "FEATURE_HELD" as const, feature: rule.feature },
+    } : null,
+});
+guardedRouter.use(guard.middleware);
+const refusal = guard.check("ping", { url: "chrome-extension://test/popup.html" });
+if (refusal?.info.code === "FEATURE_HELD") {
+    const feature: string = refusal.info.feature;
+    void feature;
+    // @ts-expect-error custom refusal metadata retains its type
+    const invalid: number = refusal.info.feature;
+    void invalid;
+}
 
 const postOptions: PostMessageTransportOptions = {};
 const serveOptions: ServePostMessageOptions = {};
