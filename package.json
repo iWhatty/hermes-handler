@@ -65,6 +65,7 @@
     "test:types": "tsc -p tsconfig.test-types.json",
     "test:browser": "pnpm run build && node scripts/check-browser.mjs",
     "test:extension": "pnpm run build && node scripts/check-extension.mjs",
+    "check:packed": "node scripts/check-packed.mjs",
     "test:package": "pnpm run build && node scripts/check-package-exports.mjs && node scripts/check-public-exports.mjs && tsc -p tsconfig.test-package.json",
     "verify": "pnpm test && node scripts/check-examples.mjs && pnpm exec tsc -p examples/typescript/tsconfig.json && node scripts/check-doc-links.mjs && pnpm run lint && pnpm pack --dry-run",
     "prepublishOnly": "pnpm test"
