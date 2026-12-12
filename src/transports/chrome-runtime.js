@@ -22,7 +22,7 @@
 /**
  * @typedef {Object} ChromeRuntimeTransportOptions
  * @property {number} [tabId]
- *   If set, messages go to `chrome.tabs.sendMessage(tabId, ...)`. Otherwise
+ *   If set, messages require `chrome.tabs.sendMessage(tabId, ...)`. Otherwise
  *   they go to `chrome.runtime.sendMessage(...)` (background SW or other
  *   extension contexts).
  * @property {any} [runtime]
@@ -93,13 +93,20 @@ export function chromeRuntimeTransport(opts = {}) {
             });
         };
         try {
-            const p = (tabId !== undefined && r.tabs && typeof r.tabs.sendMessage === "function")
-                ? r.tabs.sendMessage(tabId, msg)
-                : r.runtime.sendMessage(msg);
-            if (p && typeof p.then === "function") {
+            let response;
+            if (tabId !== undefined) {
+                const tabs = r.tabs;
+                if (typeof tabs?.sendMessage !== "function") {
+                    throw new Error("chromeRuntimeTransport: tabs.sendMessage is unavailable for tabId");
+                }
+                response = tabs.sendMessage(tabId, msg);
+            } else {
+                response = r.runtime.sendMessage(msg);
+            }
+            if (response && typeof response.then === "function") {
                 // Keep a subscriber exception from being misreported as a
                 // runtime send failure while still avoiding an unhandled chain.
-                p.then(apply, applyFailure).catch(() => {});
+                response.then(apply, applyFailure).catch(() => {});
             }
         } catch (err) {
             applyFailure(err);

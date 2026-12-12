@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createHermesClient } from "../../src/client.js";
 import { chromeRuntimeTransport } from "../../src/transports/chrome-runtime.js";
 
@@ -38,18 +38,37 @@ describe("chromeRuntimeTransport", () => {
         expect(received).toEqual([{ ok: true, result: "echo:ping", requestId: "r1" }]);
     });
 
-    it("uses tabs.sendMessage when tabId is supplied", async () => {
+    it.each([0, 42])("uses tabs.sendMessage when tabId %s is supplied", async (tabId) => {
         const sent = [];
         const runtime = {
             runtime: { onMessage: { addListener: () => {}, removeListener: () => {} }, sendMessage: () => {} },
             tabs: { sendMessage: (tabId, msg) => { sent.push([tabId, msg]); return Promise.resolve(); } },
         };
 
-        const transport = chromeRuntimeTransport({ tabId: 42, runtime });
+        const transport = chromeRuntimeTransport({ tabId, runtime });
         transport.send({ type: "go", requestId: "r" });
         await new Promise((r) => setTimeout(r, 0));
 
-        expect(sent).toEqual([[42, { type: "go", requestId: "r" }]]);
+        expect(sent).toEqual([[tabId, { type: "go", requestId: "r" }]]);
+    });
+
+    it("does not fall back to runtime.sendMessage when a tab transport is unavailable", async () => {
+        const runtime = makeFakeRuntime();
+        const runtimeSend = vi.spyOn(runtime.runtime, "sendMessage");
+        const dispatch = createHermesClient({
+            ...chromeRuntimeTransport({ tabId: 42, runtime }),
+            idGen: () => "go-42",
+        });
+
+        const response = await dispatch({ type: "go" });
+        dispatch.close();
+
+        expect(runtimeSend).not.toHaveBeenCalled();
+        expect(response).toMatchObject({
+            ok: false,
+            error: "Hermes client: send failed (chromeRuntimeTransport: tabs.sendMessage is unavailable for tabId)",
+            info: { requestId: "go-42", type: "go" },
+        });
     });
 
     it.each([
