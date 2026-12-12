@@ -69,15 +69,22 @@ function markNormalized(obj) {
  * @returns {Record<string, any> | null}
  */
 function collectExtraFields(payload, skipKeys) {
-    /** @type {[string, any][] | null} */
+    /** @type {Record<string, any> | null} */
     let extras = null;
     // Object.entries would evaluate getters even for fields handled above.
     for (const key of Object.keys(payload)) {
         if (skipKeys.has(key)) continue;
         const value = payload[key];
-        if (value !== undefined) (extras ??= []).push([key, value]);
+        if (value === undefined) continue;
+        extras ??= {};
+        if (key in extras) {
+            // Shadow inherited properties such as "__proto__" without invoking setters.
+            Object.defineProperty(extras, key, { value, enumerable: true, writable: true, configurable: true });
+        } else {
+            extras[key] = value;
+        }
     }
-    return extras && Object.fromEntries(extras);
+    return extras;
 }
 
 /**
@@ -93,9 +100,11 @@ function collectEnvelopeInfo(payload, ok, logger) {
     const extras = collectExtraFields(payload, ok ? HERMES_KEYS_SUCCESS : HERMES_KEYS_ERROR);
     const info = "info" in payload ? payload.info : undefined;
     if (!extras) return info;
-    safeLog(logger, "warn", `[Hermes] ok:${ok} response contained extra fields; preserved in info`, {
-        extraKeys: Object.keys(extras)
-    });
+    if (logger) {
+        safeLog(logger, "warn", `[Hermes] ok:${ok} response contained extra fields; preserved in info`, {
+            extraKeys: Object.keys(extras)
+        });
+    }
     return info === undefined ? extras : { handlerInfo: info, ...extras };
 }
 

@@ -247,6 +247,18 @@ describe("HermesHandler", () => {
         });
     });
 
+    it("preserves inherited names as ordinary diagnostic fields", async () => {
+        const details = { ["__proto__"]: { source: "worker" }, constructor: "custom", count: 2 };
+        const router = new HermesHandler({
+            ping: () => ({ ok: false, error: "failed", ...details }),
+        }, { logger: null });
+
+        const { info } = await router.dispatch({ type: "ping" });
+        expect(Object.getPrototypeOf(info)).toBe(Object.prototype);
+        expect(Object.hasOwn(info, "__proto__")).toBe(true);
+        expect(info).toEqual(details);
+    });
+
     it("normalizes ok:true shorthand fields as the success result", async () => {
         const sourceCandidates = ["content.js", "background.js"];
         const hermes = new HermesHandler({
