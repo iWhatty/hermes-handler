@@ -1,8 +1,48 @@
 # Roadmap
 
-HermesHandler works well as a browser-extension runtime message router today. The next useful step is to keep that use case excellent while naming the more general primitive underneath: a small message dispatch contract for JavaScript runtimes.
+HermesHandler routes messages in browser extensions, workers and other JavaScript
+runtimes. Keep the wire envelope, listener ownership, timeout defaults and
+published subpaths stable for existing applications.
 
-HermesHandler is also a public npm package used by existing applications. Roadmap work should preserve the current wire envelope, listener ownership defaults, timeout defaults, and published subpaths unless a major-version migration explicitly says otherwise. Prefer additive APIs and focused bug fixes over broad rewrites.
+## Sprint 8 — Transfer ownership and two-way calls
+
+Two cases reproduced on Node 18 and 24 with a real `MessageChannel`. Start
+these three lanes in parallel. The first two cover the same transfer bug at
+different layers and should land together.
+
+1. **Router** (`src/HermesHandler.js`, `test/transfer.test.js`). A handler
+   transfers a reply buffer, then an abort listener adds a second buffer
+   during cleanup. Even a queued microtask can change the transfer list.
+   Stop accepting `ctx.transfer()` calls when dispatch enters cleanup, before
+   abort listeners run. Preserve valid transfers from handlers and middleware,
+   their order and the existing error path. Cover completion and timeout.
+2. **Worker verification** (`scripts/check-worker.mjs`, `test/browser/`).
+   Reproduce the cleanup case with an 8-byte reply and a separate 32-byte
+   buffer. Today both detach. Require the receiver to get all eight bytes,
+   the sender's reply buffer to detach and the unrelated buffer to retain
+   all 32 bytes. Check synchronous and queued cleanup against the packed
+   Node consumer and browser workers.
+3. **Two-way messaging** (`test/transports/postmessage.test.js`,
+   [transport guide](TRANSPORTS.md)). Start concurrent calls on the same
+   channel with identical request IDs on opposite peers. Without filtering,
+   each client can mistake a request for a malformed reply. Show how to
+   label both request and reply by initiator with `inbound` and `outbound`.
+   Verify both results, preserve malformed-reply checks and keep the default
+   protocol unchanged.
+
+Run `corepack pnpm run verify`, the [browser checks](../CONTRIBUTING.md#browser-checks)
+and the [packed consumer checks](PUBLISHING.md) on the combined changes.
+
+## Next wave — Release readiness
+
+After Sprint 8, review the [migration guide](MIGRATION.md) against the
+[unreleased changes](../CHANGELOG.md#unreleased). Run the same candidate
+archive through Node 18 and 24 and the TypeScript 5 and 7 consumer checks.
+Record any upgrade blockers and the proposed release scope. Version changes
+and publication each need explicit approval.
+
+If these checks pass, pause feature work until a consumer needs a specific
+addition. The API ideas below are candidates for feedback.
 
 ## Release Boundaries
 
@@ -55,11 +95,9 @@ The core should stay transport-agnostic. Transport-specific helpers should be th
 ## API Ideas
 
 - `createRuntimeListener(hermes, options)` if browser-specific behavior grows beyond `getListener()`.
-- `createMessageEventListener(hermes)` for worker-style `postMessage` flows.
 - A generic `serveTransport(hermes, transport)` if multiple applications repeat the same request/reply serving lifecycle.
 - Optional request validation hooks before dispatch.
 - Optional error classification helpers for richer `info` metadata.
-- A small TypeScript generic story for typed handler maps and typed `dispatch()`.
 - Opt-in typed broadcast events without increasing the weight of the default client.
 
 ## Non-Goals
