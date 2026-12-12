@@ -15,12 +15,15 @@ HermesHandler requires Node.js 18 or newer and uses the pnpm version pinned in `
 
 ```sh
 corepack pnpm install --frozen-lockfile
-corepack pnpm test
-corepack pnpm run lint
-corepack pnpm run build
+corepack pnpm run verify
 ```
 
-Before release-related changes, also inspect the package contents:
+`verify` runs the test suite, builds and checks the package exports, checks the
+JavaScript and TypeScript examples, validates local documentation links, runs
+lint, and finishes with a package dry run. The existing `test`, `lint`, and
+`build` commands remain useful for focused iteration.
+
+To inspect the package contents on their own:
 
 ```sh
 corepack pnpm pack --dry-run
