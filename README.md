@@ -322,6 +322,9 @@ TypeScript users can [require payloads by route](docs/TYPESCRIPT.md#require-payl
 with `createHermesClient<StrictRoutes<typeof handlers>, "strict">(transport)`.
 Existing clients still accept omitted payloads.
 
+When upgrading, see the [migration guide](https://github.com/iWhatty/hermes-handler/blob/main/docs/MIGRATION.md)
+for Chrome tab targeting, client lifecycle, and strict route typing.
+
 Try the [MessageChannel sample](examples/transports/README.md#run-the-messagechannel-sample)
 to see how a server can finish work after the caller aborts.
 
