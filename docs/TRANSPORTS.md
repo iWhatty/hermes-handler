@@ -61,6 +61,11 @@ Omit `tabId` to use `runtime.sendMessage`. When you supply a tab ID, including
 the client resolves the request with `ok: false` and the request ID in
 `info.requestId`. The message stays out of the runtime channel.
 
+The promise returned by `sendMessage` belongs to one request. A missing,
+unreadable or mismatched reply ID produces an error with the original
+`info.requestId`. The adapter ignores direct replies to fire-and-forget
+sends. Use `runtime.onMessage` for incoming broadcasts.
+
 Only the context that owns the handler map should install the router listener.
 When several listeners share a runtime, use `ignoreUnknown` or `shouldHandle`
 to decide which messages each listener claims.

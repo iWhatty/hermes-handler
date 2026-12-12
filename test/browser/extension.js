@@ -29,12 +29,14 @@ if (typeof document === "undefined") {
         unavailable: () => "wrong destination",
     });
     listen({ other: () => "second listener" });
+    listen({ mismatch: () => ({ ok: true, result: "wrong request", requestId: "other-id" }) });
 } else {
     listen({ echo: (message) => message.payload });
     (async () => {
         const relay = await request("relay", undefined, "from tab");
         const other = await request("other");
         const unavailable = await request("unavailable", 0);
-        document.body.textContent = JSON.stringify({ relay, other, unavailable });
+        const mismatch = await request("mismatch");
+        document.body.textContent = JSON.stringify({ relay, other, unavailable, mismatch });
     })().catch((error) => { document.body.textContent = String(error); });
 }

@@ -56,26 +56,27 @@ export function chromeRuntimeTransport(opts = {}) {
 
     /** @param {any} msg */
     const send = (msg) => {
-        // sendMessage returns a Promise (Manifest V3 browser.* / chrome.* with
-        // returns-promise polyfill). For each dispatch, the response is the
-        // sendResponse callback value — we feed it into every subscribed
-        // handler so the hermes client matches by requestId.
-        /** @param {any} responseOrUndef */
-        const apply = (responseOrUndef) => {
-            if (responseOrUndef === undefined) return;
-            fanout(responseOrUndef);
+        const requestId = msg?.requestId;
+        const expectsReply = typeof requestId === "string" && requestId.length > 0;
+        /** @param {string} error */
+        const fail = (error) => {
+            if (expectsReply) fanout({ ok: false, error, info: { requestId, type: msg.type }, requestId });
         };
         /** @param {unknown} err */
-        const applyFailure = (err) => {
-            // The client can correlate only requests that supplied an id.
-            // Raw adapter sends without one should remain fire-and-forget.
-            if (typeof msg?.requestId !== "string" || msg.requestId.length === 0) return;
-            fanout({
-                ok: false,
-                error: `Hermes client: send failed (${toErrorString(err)})`,
-                info: { requestId: msg.requestId, type: msg.type },
-                requestId: msg.requestId,
-            });
+        const applyFailure = (err) => fail(`Hermes client: send failed (${toErrorString(err)})`);
+        /** @param {any} response */
+        const apply = (response) => {
+            // A sendMessage promise belongs to this request. Only onMessage
+            // can deliver broadcasts. Snapshot once so getters cannot change
+            // the correlation ID between validation and delivery.
+            if (!expectsReply) return;
+            let reply;
+            try { reply = { ...response }; } catch { /* unreadable response */ }
+            if (reply?.requestId !== requestId) {
+                fail("Hermes client: missing or mismatched runtime reply requestId");
+                return;
+            }
+            fanout(reply);
         };
         try {
             let response;

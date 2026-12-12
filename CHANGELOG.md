@@ -4,6 +4,7 @@ What changed for people using the package, per release. Entries before 1.1.0 wer
 
 ## Unreleased
 
+- **Behaviour change:** Chrome replies with a missing or incorrect request ID now fail the original call. Direct replies to fire-and-forget sends no longer trigger subscribers.
 - TypeScript clients can opt into per-route payload checks with `createHermesClient<StrictRoutes<typeof handlers>, "strict">(transport)`. Existing calls keep their current types.
 - The Chrome transport can subscribe again after listener setup or teardown fails, without delivering messages to a failed subscriber.
 - **Behaviour change:** Broadcasts skip handlers removed during delivery and stop on `close()`. New or re-added subscriptions start with the next broadcast.

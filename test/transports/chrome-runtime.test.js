@@ -97,6 +97,62 @@ describe("chromeRuntimeTransport", () => {
         });
     });
 
+    it("keeps a mismatched reply from settling another pending request", async () => {
+        const runtime = makeFakeRuntime();
+        runtime.runtime.sendMessage = async ({ type }) => ({
+            ok: true, requestId: "second", result: type,
+        });
+        const ids = ["first", "second"];
+        const dispatch = createHermesClient({
+            ...chromeRuntimeTransport({ runtime }),
+            idGen: () => ids.shift(),
+            defaultTimeoutMs: 250,
+        });
+        const [bad, good] = await Promise.all([dispatch({ type: "a" }), dispatch({ type: "b" })]);
+        dispatch.close();
+        expect(good).toEqual({ ok: true, result: "b" });
+        expect(bad).toMatchObject({
+            ok: false, error: expect.stringContaining("requestId"), info: { requestId: "first" },
+        });
+    });
+
+    it.each([
+        undefined,
+        null,
+        { type: "notice", payload: "unexpected" },
+        { get requestId() { throw new Error("unreadable"); } },
+    ])("settles unusable direct tab replies without broadcasting (case %#)", async (reply) => {
+        const runtime = makeFakeRuntime();
+        runtime.tabs = { sendMessage: async () => reply };
+        const dispatch = createHermesClient({
+            ...chromeRuntimeTransport({ runtime, tabId: 0 }),
+            idGen: () => "tab",
+            defaultTimeoutMs: 250,
+        });
+        const notice = vi.fn();
+        dispatch.on("notice", notice);
+        const result = await dispatch({ type: "ping" });
+        dispatch.close();
+        expect(notice).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+            ok: false, error: expect.stringContaining("requestId"), info: { requestId: "tab", type: "ping" },
+        });
+    });
+
+    it("does not deliver a direct reply for a fire-and-forget send", async () => {
+        const runtime = makeFakeRuntime();
+        runtime.runtime.sendMessage = async () => ({ type: "notice" });
+        const transport = chromeRuntimeTransport({ runtime });
+        const handler = vi.fn();
+        const stop = transport.subscribe(handler);
+        transport.send({ type: "ping" });
+        await Promise.resolve();
+        expect(handler).not.toHaveBeenCalled();
+        runtime._fanout({ type: "notice" });
+        expect(handler).toHaveBeenCalledOnce();
+        stop();
+    });
+
     it("does not fan out failures from uncorrelated raw sends", async () => {
         const runtime = {
             runtime: {
