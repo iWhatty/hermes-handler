@@ -60,6 +60,80 @@ describe("HermesHandler", () => {
         await expect(hermes.dispatch({ type: "ping" })).resolves.toEqual({ ok: true, result: "pong" });
     });
 
+    it("registerMany validates additions and replacements before mutating the router", async () => {
+        const hermes = new HermesHandler({ ping: () => "old", keep: () => "kept" });
+
+        expect(() => hermes.registerMany({
+            added: () => "new",
+            ping: () => "replacement",
+            invalid: 42,
+        })).toThrow(/must be a function or/);
+
+        expect(hermes.types()).toEqual(["ping", "keep"]);
+        expect(hermes.has("added")).toBe(false);
+        await expect(hermes.dispatch({ type: "ping" })).resolves.toEqual({ ok: true, result: "old" });
+    });
+
+    it("registerMany reads each handler entry once while validating a batch", () => {
+        const hermes = new HermesHandler();
+        let reads = 0;
+        const entry = {
+            get handler() {
+                reads += 1;
+                return () => "ok";
+            },
+        };
+
+        hermes.registerMany({ getter: entry });
+
+        expect(reads).toBe(1);
+        expect(hermes.has("getter")).toBe(true);
+    });
+
+    it("registerMany preserves overridden register semantics and rolls back on failure", () => {
+        class CustomHandler extends HermesHandler {
+            calls = [];
+
+            register(type, entry) {
+                this.calls.push(type);
+                if (type === "boom") throw new Error("custom registration failed");
+                super.register(`custom:${type}`, entry);
+            }
+        }
+
+        const hermes = new CustomHandler({ existing: () => "existing" });
+
+        expect(() => hermes.registerMany({
+            first: () => "first",
+            boom: () => "boom",
+        })).toThrow("custom registration failed");
+
+        expect(hermes.calls).toEqual(["first", "boom"]);
+        expect(hermes.types()).toEqual(["existing"]);
+        expect(hermes.has("custom:first")).toBe(false);
+    });
+
+    it("registerMany validates before calling an overridden register", () => {
+        class CustomHandler extends HermesHandler {
+            calls = 0;
+
+            register(type, entry) {
+                this.calls += 1;
+                super.register(type, entry);
+            }
+        }
+
+        const hermes = new CustomHandler({ existing: () => "existing" });
+
+        expect(() => hermes.registerMany({
+            first: () => "first",
+            invalid: 42,
+        })).toThrow(/must be a function or/);
+
+        expect(hermes.calls).toBe(0);
+        expect(hermes.types()).toEqual(["existing"]);
+    });
+
     it("unregister removes routing and tolerates repeated or missing removals", async () => {
         const hermes = new HermesHandler({ ping: () => "pong", keep: () => "kept" });
 

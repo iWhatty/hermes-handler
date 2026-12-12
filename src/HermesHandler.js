@@ -359,8 +359,30 @@ export class HermesHandler {
      * @returns {void}
      */
     registerMany(map) {
-        for (const [type, entry] of Object.entries(map ?? {})) {
-            this.register(type, entry);
+        const entries = Object.entries(map ?? {}).map(([type, entry]) => ({
+            type,
+            entry,
+            config: normalizeHandlerEntry(type, entry),
+        }));
+
+        if (this.register !== HermesHandler.prototype.register) {
+            const originalHandlers = this._handlers;
+            const snapshot = new Map(originalHandlers);
+            try {
+                for (const { type, entry } of entries) {
+                    this.register(type, entry);
+                }
+            } catch (err) {
+                if (this._handlers !== originalHandlers) this._handlers = originalHandlers;
+                originalHandlers.clear();
+                for (const [type, config] of snapshot) originalHandlers.set(type, config);
+                throw err;
+            }
+            return;
+        }
+
+        for (const { type, config } of entries) {
+            this._handlers.set(type, config);
         }
     }
 
