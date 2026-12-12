@@ -320,6 +320,11 @@ dispatch.close();
 
 `idGen` must return a non-empty string unique among pending requests. Throws, empty IDs, and duplicate pending IDs resolve with error envelopes without sending. `close()` unsubscribes once, settles pending requests with a closed-client error, and prevents future sends and broadcasts.
 
+Use `const unsubscribe = dispatch.on("notice", handler)` for broadcasts. Each
+subscription runs at most once per broadcast. Removing a subscription skips
+its turn, and adding it again takes effect on the next broadcast. Calling
+`close()` inside a handler stops delivery to the remaining subscribers.
+
 ### Workers + zero-copy transferables
 
 The classic worker-RPC pattern — main thread sends a large binary payload

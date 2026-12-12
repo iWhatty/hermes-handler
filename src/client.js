@@ -98,7 +98,7 @@ export function createHermesClient(opts) {
     /** @type {Map<string, { onWireResponse: (msg: any) => void, close: () => void }>} */
     const pending = new Map();
 
-    /** @type {Map<string, Set<(payload: any, msg: any) => void>>} */
+    /** @type {Map<string, Map<(payload: any, msg: any) => void, () => void>>} */
     const broadcastHandlers = new Map();
 
     let closed = false;
@@ -134,9 +134,14 @@ export function createHermesClient(opts) {
         const handlers = broadcastHandlers.get(type);
         if (!handlers?.size) return;
 
+        // Snapshot registrations before any user code. A live iterator could
+        // revisit a handler indefinitely if it unsubscribes and resubscribes.
+        const recipients = [...handlers];
         let payload;
         try { payload = msg.payload; } catch { return; }
-        for (const handler of handlers) {
+        for (const [handler, registration] of recipients) {
+            if (closed) break;
+            if (handlers.get(handler) !== registration) continue;
             try { handler(payload, msg); } catch { /* Keep delivering to other subscribers. */ }
         }
     }
@@ -277,6 +282,7 @@ export function createHermesClient(opts) {
                         settle({ ok: false, error: "Aborted", info: { aborted: true, requestId } });
                         return;
                     }
+                    if (settled) return; // Reading signal.aborted can close the client.
                     signalHandler = () => {
                         settle({ ok: false, error: "Aborted", info: { aborted: true, requestId } });
                     };
@@ -333,11 +339,18 @@ export function createHermesClient(opts) {
         if (closed) return () => {};
         let handlers = broadcastHandlers.get(type);
         if (!handlers) {
-            handlers = new Set();
+            handlers = new Map();
             broadcastHandlers.set(type, handlers);
         }
-        handlers.add(handler);
-        return () => off(type, handler);
+        // The unsubscribe function also identifies this registration. An old
+        // cleanup callback must never remove a newer subscription.
+        const existing = handlers.get(handler);
+        if (existing) return existing;
+        const unsubscribe = () => {
+            if (broadcastHandlers.get(type)?.get(handler) === unsubscribe) off(type, handler);
+        };
+        handlers.set(handler, unsubscribe);
+        return unsubscribe;
     };
 
     /**
