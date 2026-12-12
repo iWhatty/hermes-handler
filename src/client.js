@@ -67,6 +67,21 @@ function defaultIdGen() {
 }
 
 /**
+ * @param {string} message
+ * @param {Record<string, any>} [info]
+ * @returns {HermesClientResponse<never>}
+ */
+function clientError(message, info) {
+    const error = "Hermes client: " + message;
+    return info ? { ok: false, error, info } : { ok: false, error };
+}
+
+/** @param {Record<string, any>} [info] */
+function closedResponse(info) {
+    return clientError("client is closed", { closed: true, ...info });
+}
+
+/**
  * Create a Hermes client function bound to a specific transport.
  *
  * The returned value is callable as `dispatch(req)` for request/response,
@@ -103,18 +118,6 @@ export function createHermesClient(opts) {
 
     let closed = false;
 
-    /**
-     * @param {Record<string, any>} [info]
-     * @returns {HermesClientResponse<any>}
-     */
-    const closedResponse = (info) => {
-        return {
-            ok: false,
-            error: "Hermes client: client is closed",
-            info: { closed: true, ...info },
-        };
-    };
-
     /** @param {any} msg */
     function onTransportMessage(msg) {
         if (closed || !msg || typeof msg !== "object") return;
@@ -123,7 +126,7 @@ export function createHermesClient(opts) {
         try { requestId = msg.requestId; } catch { return; }
         if (typeof requestId === "string") {
             // An unmatched reply can arrive after a timeout or abort.
-            pending.get(requestId)?.(parseWireResponse(msg, { requestId }));
+            pending.get(requestId)?.(parseWireResponse(msg, requestId));
             return;
         }
 
@@ -170,10 +173,7 @@ export function createHermesClient(opts) {
             type = request.type;
             if (closed) return Promise.resolve(closedResponse(typeof type === "string" ? { type } : undefined));
             if (typeof type !== "string" || type.length === 0) {
-                return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
-                    ok: false,
-                    error: "Hermes client: request.type must be a non-empty string",
-                }));
+                return Promise.resolve(clientError("request.type must be a non-empty string"));
             }
             payload = request.payload;
             timeoutMs = request.timeoutMs;
@@ -181,18 +181,12 @@ export function createHermesClient(opts) {
             transfer = request.transfer;
         } catch (err) {
             if (closed) return Promise.resolve(closedResponse());
-            return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
-                ok: false,
-                error: `Hermes client: request fields could not be read (${toErrorString(err)})`,
-            }));
+            return Promise.resolve(clientError(`request fields could not be read (${toErrorString(err)})`));
         }
 
         if (closed) return Promise.resolve(closedResponse({ type }));
         if (timeoutMs != null && typeof timeoutMs !== "number") {
-            return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
-                ok: false,
-                error: "Hermes client: request.timeoutMs must be a number",
-            }));
+            return Promise.resolve(clientError("request.timeoutMs must be a number"));
         }
         return new Promise((resolve) => {
             let requestId;
@@ -203,21 +197,12 @@ export function createHermesClient(opts) {
                     resolve(closedResponse({ type }));
                     return;
                 }
-                const message = toErrorString(err);
-                resolve({
-                    ok: false,
-                    error: `Hermes client: requestId generation failed (${message})`,
-                    info: { type },
-                });
+                resolve(clientError(`requestId generation failed (${toErrorString(err)})`, { type }));
                 return;
             }
 
             if (typeof requestId !== "string" || requestId.length === 0) {
-                resolve({
-                    ok: false,
-                    error: "Hermes client: idGen must return a non-empty string",
-                    info: { type },
-                });
+                resolve(clientError("idGen must return a non-empty string", { type }));
                 return;
             }
 
@@ -228,11 +213,7 @@ export function createHermesClient(opts) {
             }
 
             if (pending.has(requestId)) {
-                resolve({
-                    ok: false,
-                    error: "Hermes client: duplicate requestId",
-                    info: { requestId, type },
-                });
+                resolve(clientError("duplicate requestId", { requestId, type }));
                 return;
             }
 
@@ -262,11 +243,7 @@ export function createHermesClient(opts) {
 
             if (effectiveTimeout > 0 && Number.isFinite(effectiveTimeout)) {
                 timeoutHandle = setTimeout(() => {
-                    settle({
-                        ok: false,
-                        error: `Hermes client: timeout after ${effectiveTimeout}ms`,
-                        info: { timeout: true, requestId, type },
-                    });
+                    settle(clientError(`timeout after ${effectiveTimeout}ms`, { timeout: true, requestId, type }));
                 }, effectiveTimeout);
             }
 
@@ -286,11 +263,7 @@ export function createHermesClient(opts) {
                         if (settled) detachSignal();
                     }
                 } catch (err) {
-                    settle({
-                        ok: false,
-                        error: `Hermes client: AbortSignal setup failed (${toErrorString(err)})`,
-                        info: { requestId, type },
-                    });
+                    settle(clientError(`AbortSignal setup failed (${toErrorString(err)})`, { requestId, type }));
                     return;
                 }
             }
@@ -298,12 +271,7 @@ export function createHermesClient(opts) {
 
             const onSendFailure = (err) => {
                 if (settled) return;
-                const message = toErrorString(err);
-                settle({
-                    ok: false,
-                    error: `Hermes client: send failed (${message})`,
-                    info: { requestId, type },
-                });
+                settle(clientError(`send failed (${toErrorString(err)})`, { requestId, type }));
             };
 
             try {

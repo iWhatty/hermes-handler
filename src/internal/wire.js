@@ -16,29 +16,25 @@
  *   - `{ ok: false, error: "…malformed…", info }` ← shape violation
  *
  * @param {any} msg
- * @param {{ requestId?: string, type?: string }} [ctx]  Diagnostics info attached on malformed responses.
+ * @param {string} requestId Already read by the client for correlation.
  * @returns {HermesClientEnvelope}
  */
-export function parseWireResponse(msg, ctx = {}) {
+export function parseWireResponse(msg, requestId) {
     try {
-        const ok = msg && msg.ok;
+        const ok = msg.ok;
+        /** @type {HermesClientEnvelope | undefined} */
+        let response;
         if (ok === true) {
-            /** @type {HermesClientOk} */
-            const r = { ok: true };
-            if ("result" in msg) r.result = msg.result;
-            const info = msg.info;
-            if (info !== undefined) r.info = info;
-            return r;
-        }
-        if (ok === false) {
+            response = { ok: true };
+            if ("result" in msg) response.result = msg.result;
+        } else if (ok === false) {
             const error = msg.error;
-            if (typeof error === "string") {
-                /** @type {HermesClientErr} */
-                const r = { ok: false, error };
-                const info = msg.info;
-                if (info !== undefined) r.info = info;
-                return r;
-            }
+            if (typeof error === "string") response = { ok: false, error };
+        }
+        if (response) {
+            const info = msg.info;
+            if (info !== undefined) response.info = info;
+            return response;
         }
     } catch {
         // A malformed object may expose throwing getters/proxy traps. Treat it
@@ -48,6 +44,6 @@ export function parseWireResponse(msg, ctx = {}) {
     return {
         ok: false,
         error: "Hermes client: malformed response from server",
-        info: { received: msg, ...ctx },
+        info: { received: msg, requestId },
     };
 }
