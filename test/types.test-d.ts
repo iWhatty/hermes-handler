@@ -12,6 +12,9 @@ import {
     type HermesResponse,
     type Routes,
     type RoutesOf,
+    type StrictHermesClient,
+    type StrictHermesClientRequest,
+    type StrictRoutes as DeriveStrictRoutes,
 } from "../src/index.js";
 
 // ============================================================================
@@ -90,6 +93,62 @@ async function checkClient() {
     dispatch.close();
 }
 void checkClient;
+
+// ============================================================================
+// StrictHermesClient opt-in payload presence
+// ============================================================================
+
+const strictHandlers = {
+    noPayload: (): "ok" => "ok",
+    optionalPayload: (msg: { payload?: { filter: string } }): number => msg.payload?.filter.length ?? 0,
+    requiredPayload: (msg: { payload: { id: string } }): boolean => msg.payload.id.length > 0,
+};
+type AppStrictRoutes = DeriveStrictRoutes<typeof strictHandlers>;
+
+const strictTransport = {
+    send: (_msg: any) => {},
+    subscribe: (_handler: (msg: any) => void) => () => {},
+};
+const strictClient: StrictHermesClient<AppStrictRoutes> =
+    createHermesClient<AppStrictRoutes, "strict">(strictTransport);
+const strictInferred: StrictHermesClient<RoutesOf<typeof hermes>> =
+    createHermesClient<RoutesOf<typeof hermes>, "strict">(strictTransport);
+const strictNoPayload: StrictHermesClientRequest<AppStrictRoutes, "noPayload"> = { type: "noPayload" };
+const strictOptionalPayload: StrictHermesClientRequest<AppStrictRoutes, "optionalPayload"> = { type: "optionalPayload" };
+void strictNoPayload; void strictOptionalPayload;
+
+async function checkStrictClient() {
+    await strictInferred({ type: "ping" });
+    // @ts-expect-error inferred no-payload routes reject a payload
+    await strictInferred({ type: "ping", payload: { extra: true } });
+    const inferredEcho = await strictInferred({ type: "echo-string", payload: { value: "strict" } });
+    if (inferredEcho.ok) {
+        const _echo: string = inferredEcho.result!;
+        void _echo;
+    }
+
+    const noPayload = await strictClient({ type: "noPayload" });
+    if (noPayload.ok) {
+        const _ok: "ok" = noPayload.result!;
+        void _ok;
+    }
+    // @ts-expect-error noPayload routes reject a payload
+    await strictClient({ type: "noPayload", payload: { extra: true } });
+
+    await strictClient({ type: "optionalPayload" });
+    await strictClient({ type: "optionalPayload", payload: { filter: "open" } });
+
+    // @ts-expect-error requiredPayload must include its payload
+    await strictClient({ type: "requiredPayload" });
+    const required = await strictClient({ type: "requiredPayload", payload: { id: "r-1" } });
+    if (required.ok) {
+        const _value: boolean = required.result!;
+        void _value;
+    }
+    // @ts-expect-error requiredPayload rejects the wrong payload shape
+    await strictClient({ type: "requiredPayload", payload: { filter: "open" } });
+}
+void checkStrictClient;
 
 // ============================================================================
 // Routes<M> extraction

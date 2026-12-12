@@ -4,12 +4,15 @@ import {
     getTransferList,
     setTransferList,
     type HermesResponse,
+    type StrictHermesClient,
+    type StrictHermesClientRequest,
 } from "hermes-handler";
 import {
     createHermesClient,
     type CreateHermesClientOptions,
     type HermesClientResponse,
     type RoutesOf,
+    type StrictHermesClient as SubpathStrictHermesClient,
 } from "hermes-handler/client";
 import { classifySender, createGuard, defineBoundary } from "hermes-handler/guard";
 import {
@@ -102,6 +105,40 @@ void client;
 void queuedClient;
 void asyncClient;
 void clientResponse;
+
+type SubpathStrictRoutes = ConsumerStrictRoutes;
+const subpathStrict: SubpathStrictHermesClient<SubpathStrictRoutes> =
+    createHermesClient<SubpathStrictRoutes, "strict">(transport);
+void subpathStrict;
+
+type ConsumerStrictRoutes = {
+    ping: { request: never; response: "pong" };
+    search: { request: { query: string } | undefined; response: string[] };
+    save: { request: { id: string }; response: { saved: true } };
+};
+const consumerStrict: StrictHermesClient<ConsumerStrictRoutes> =
+    createRootClient<ConsumerStrictRoutes, "strict">(transport);
+const consumerStrictRequest: StrictHermesClientRequest<ConsumerStrictRoutes, "save"> = {
+    type: "save",
+    payload: { id: "consumer" },
+};
+void consumerStrictRequest;
+
+async function checkStrictConsumer() {
+    await consumerStrict({ type: "ping" });
+    // @ts-expect-error public strict client rejects payload on ping
+    await consumerStrict({ type: "ping", payload: true });
+    await consumerStrict({ type: "search" });
+    await consumerStrict({ type: "search", payload: { query: "term" } });
+    // @ts-expect-error public strict client requires save payload
+    await consumerStrict({ type: "save" });
+    const saved = await consumerStrict({ type: "save", payload: { id: "s-1" } });
+    if (saved.ok) {
+        const ok: true = saved.result!.saved;
+        void ok;
+    }
+}
+void checkStrictConsumer;
 
 async function checkTypedClients() {
     const rootResponse = await typedRootClient({ type: "ping" });

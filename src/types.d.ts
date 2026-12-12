@@ -123,6 +123,27 @@ export type Routes<M extends HermesHandlerMap> = {
     };
 };
 
+type StrictMessageOf<E> =
+    E extends (...args: infer A) => any
+        ? A extends [infer M, ...any[]] ? M : undefined
+        : E extends { handler: (...args: infer A) => any }
+            ? A extends [infer M, ...any[]] ? M : undefined
+            : undefined;
+
+type StrictRequestOf<E> =
+    [StrictMessageOf<E>] extends [undefined] ? never
+        : StrictMessageOf<E> extends { payload: infer P } ? P
+            : StrictMessageOf<E> extends { payload?: infer P } ? P | undefined
+                : never;
+
+/** Derive a route table that records no, optional, and required payloads. */
+export type StrictRoutes<M extends HermesHandlerMap> = {
+    [K in keyof M]: {
+        request: StrictRequestOf<M[K]>;
+        response: HermesResponseOf<M[K]>;
+    };
+};
+
 // ============================================================================
 // HermesHandler (router) class — generic over handler map
 // ============================================================================
@@ -243,7 +264,48 @@ export interface HermesClient<R extends Record<string, { request: unknown; respo
 
 export function createHermesClient<
     R extends Record<string, { request: unknown; response: unknown }> = Record<string, { request: unknown; response: unknown }>,
->(opts: CreateHermesClientOptions): HermesClient<R>;
+    Mode extends "permissive" | "strict" = "permissive",
+>(opts: CreateHermesClientOptions): Mode extends "strict" ? StrictHermesClient<R> : HermesClient<R>;
+
+type StrictPayloadRequest<P> =
+    [P] extends [never] ? { payload?: never }
+        : undefined extends P ? { payload?: Exclude<P, undefined> }
+            : { payload: P };
+
+export type StrictHermesClientRequest<
+    R extends Record<string, { request: unknown; response: unknown }>,
+    K extends keyof R & string = keyof R & string,
+> = K extends keyof R
+    ? { type: K } & StrictPayloadRequest<R[K]["request"]> & Pick<
+        HermesClientRequest<unknown, K>,
+        "timeoutMs" | "signal" | "transfer"
+    >
+    : never;
+
+/**
+ * A route-aware client with opt-in payload presence checks. Routes whose
+ * request is never take no payload, routes whose request includes
+ * undefined take an optional payload, and all other routes require one.
+ */
+export interface StrictHermesClient<
+    R extends Record<string, { request: unknown; response: unknown }>,
+> {
+    <K extends keyof R & string>(
+        req: StrictHermesClientRequest<R, K>,
+    ): Promise<HermesResponse<R[K]["response"]>>;
+
+    on(
+        type: string,
+        handler: (payload: unknown, msg: unknown) => void,
+    ): () => void;
+
+    off(
+        type: string,
+        handler: (payload: unknown, msg: unknown) => void,
+    ): void;
+
+    close(): void;
+}
 
 /** Derive a route table type from a HermesHandler instance. */
 export type RoutesOf<H> = H extends HermesHandler<infer M> ? Routes<M> : never;
