@@ -60,6 +60,7 @@
     "build:js": "node scripts/copy-source.mjs",
     "build:types": "tsc -p tsconfig.build.json",
     "lint": "eslint .",
+    "bench": "pnpm run build && node scripts/bench.mjs",
     "test": "vitest run && pnpm run test:types && pnpm run test:package",
     "test:types": "tsc -p tsconfig.test-types.json",
     "test:browser": "pnpm run build && node scripts/check-browser.mjs",

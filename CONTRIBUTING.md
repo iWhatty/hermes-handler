@@ -33,6 +33,14 @@ corepack pnpm pack --dry-run
 
 `dist/` is generated output. Do not edit or commit it.
 
+## Performance checks
+
+Run `corepack pnpm run bench` to rebuild the package and time direct dispatch,
+middleware, diagnostics and an in-memory client round trip. The script reports
+median microseconds per operation across 11 batches after warmup. Compare
+revisions on the same machine and Node version with other work paused. These
+measurements are local observations and do not gate `verify`.
+
 ## Browser checks
 
 For changes to messaging or transfers, run the browser smoke test separately.
