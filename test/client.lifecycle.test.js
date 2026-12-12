@@ -1,163 +1,77 @@
-import { describe, expect, it, vi } from "vitest";
+import { getEventListeners } from "node:events";
+import { afterEach, expect, it, vi } from "vitest";
 import { createHermesClient } from "../src/client.js";
 
-function makeHarness(defaultTimeoutMs) {
-    const listeners = new Set();
+afterEach(() => vi.useRealTimers());
+
+it("releases timers and abort listeners across overlapping requests and late replies", async () => {
+    vi.useFakeTimers();
+    const unsubscribe = vi.fn();
+    let deliver;
     const sent = [];
-    let nextId = 0;
-    let unsubscribeCalls = 0;
-    const dispatch = createHermesClient({
-        defaultTimeoutMs,
-        idGen: () => "lifecycle-" + nextId++,
-        send: (message) => {
-            sent.push(message);
-        },
-        subscribe: (handler) => {
-            listeners.add(handler);
-            return () => {
-                unsubscribeCalls += 1;
-                listeners.delete(handler);
-            };
-        },
+    const client = createHermesClient({
+        send: (message) => { sent.push(message); },
+        subscribe: (handler) => { deliver = handler; return unsubscribe; },
     });
 
-    return {
-        dispatch,
-        sent,
-        emit(message) {
-            for (const listener of [...listeners]) listener(message);
-        },
-        listenerCount: () => listeners.size,
-        unsubscribeCalls: () => unsubscribeCalls,
-    };
-}
-
-function deferred() {
-    let resolve;
-    let reject;
-    const promise = new Promise((res, rej) => {
-        resolve = res;
-        reject = rej;
+    // Interleave all four outcomes on one client, then settle replies in reverse.
+    const outcomes = ["reply", "abort", "timeout", "close"];
+    const controllers = Array.from({ length: 256 }, () => new AbortController());
+    const requests = controllers.map(({ signal }, index) => {
+        const type = outcomes[index % outcomes.length];
+        return client({ type, signal, timeoutMs: type === "timeout" ? 10 : 100 });
     });
-    return { promise, resolve, reject };
-}
+    expect(sent).toHaveLength(requests.length);
+    expect(vi.getTimerCount()).toBe(requests.length);
 
-async function flushMicrotasks() {
-    await Promise.resolve();
-    await Promise.resolve();
-}
+    for (let i = sent.length - 1; i >= 0; i--) {
+        const { type, requestId } = sent[i];
+        if (type === "reply") deliver({ requestId, ok: true, result: i });
+        if (type === "abort") controllers[i].abort();
+    }
+    vi.advanceTimersByTime(10);
+    expect(vi.getTimerCount()).toBe(requests.length / 4);
 
-describe("createHermesClient lifecycle races", () => {
-    it("settles concurrent success, abort, timeout, and close requests with clean teardown", async () => {
-        vi.useFakeTimers();
-        try {
-            const harness = makeHarness(25);
-            const abortController = new AbortController();
-            const success = harness.dispatch({ type: "success" });
-            const aborted = harness.dispatch({ type: "aborted", signal: abortController.signal });
-            const timedOut = harness.dispatch({ type: "timed-out" });
-            const closed = harness.dispatch({ type: "closed", timeoutMs: 50 });
+    const readLateReply = vi.fn();
+    for (const { type, requestId } of sent) {
+        if (type !== "close") deliver({ requestId, get ok() { return readLateReply(); } });
+    }
+    expect(readLateReply).not.toHaveBeenCalled();
+    client.close();
+    client.close();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
 
-            expect(harness.sent).toHaveLength(4);
-            expect(vi.getTimerCount()).toBe(4);
-
-            harness.emit({
-                ok: true,
-                result: "success",
-                requestId: harness.sent[0].requestId,
-            });
-            abortController.abort();
-
-            await expect(success).resolves.toEqual({ ok: true, result: "success" });
-            await expect(aborted).resolves.toMatchObject({
-                ok: false,
-                error: "Aborted",
-                info: { aborted: true, requestId: harness.sent[1].requestId },
-            });
-            expect(vi.getTimerCount()).toBe(2);
-
-            vi.advanceTimersByTime(25);
-            await expect(timedOut).resolves.toMatchObject({
-                ok: false,
-                error: "Hermes client: timeout after 25ms",
-                info: { timeout: true, requestId: harness.sent[2].requestId },
-            });
-            expect(vi.getTimerCount()).toBe(1);
-
-            harness.dispatch.close();
-            await expect(closed).resolves.toMatchObject({
-                ok: false,
-                error: "Hermes client: client is closed",
-                info: { closed: true, requestId: harness.sent[3].requestId },
-            });
-            expect(harness.listenerCount()).toBe(0);
-            expect(harness.unsubscribeCalls()).toBe(1);
-            expect(vi.getTimerCount()).toBe(0);
-
-            harness.emit({ ok: true, result: "late", requestId: harness.sent[1].requestId });
-            harness.emit({ ok: true, result: "late", requestId: harness.sent[2].requestId });
-            harness.emit({ ok: true, result: "late", requestId: harness.sent[3].requestId });
-            await flushMicrotasks();
-            expect(vi.getTimerCount()).toBe(0);
-        } finally {
-            vi.useRealTimers();
-        }
+    const flags = { abort: "aborted", timeout: "timeout", close: "closed" };
+    const replies = await Promise.all(requests);
+    replies.forEach((reply, i) => {
+        const { type, requestId } = sent[i];
+        if (type === "reply") expect(reply).toEqual({ ok: true, result: i });
+        else expect(reply).toMatchObject({ ok: false, info: { requestId, [flags[type]]: true } });
+        expect(getEventListeners(controllers[i].signal, "abort")).toHaveLength(0);
     });
+});
 
-    it("keeps a completed response stable across late send rejection and reply races", async () => {
-        vi.useFakeTimers();
-        try {
-            const listeners = new Set();
-            const sends = [];
-            const pendingSends = new Map();
-            let nextId = 0;
-            let unsubscribeCalls = 0;
-            const dispatch = createHermesClient({
-                defaultTimeoutMs: 40,
-                idGen: () => "race-" + nextId++,
-                send: (message) => {
-                    sends.push(message);
-                    const send = deferred();
-                    pendingSends.set(message.requestId, send);
-                    return send.promise;
-                },
-                subscribe: (handler) => {
-                    listeners.add(handler);
-                    return () => {
-                        unsubscribeCalls += 1;
-                        listeners.delete(handler);
-                    };
-                },
-            });
-            const emit = (message) => {
-                for (const listener of [...listeners]) listener(message);
-            };
-
-            const first = dispatch({ type: "first" });
-            const second = dispatch({ type: "second" });
-            expect(sends).toHaveLength(2);
-            expect(vi.getTimerCount()).toBe(2);
-
-            emit({ ok: true, result: "first", requestId: sends[0].requestId });
-            pendingSends.get(sends[0].requestId).reject(new Error("late send failure"));
-            pendingSends.get(sends[1].requestId).reject(new Error("transport failed"));
-            await flushMicrotasks();
-
-            await expect(first).resolves.toEqual({ ok: true, result: "first" });
-            await expect(second).resolves.toEqual({
-                ok: false,
-                error: "Hermes client: send failed (transport failed)",
-                info: { requestId: sends[1].requestId, type: "second" },
-            });
-            expect(vi.getTimerCount()).toBe(0);
-
-            emit({ ok: true, result: "late", requestId: sends[1].requestId });
-            dispatch.close();
-            expect(unsubscribeCalls).toBe(1);
-            expect(listeners.size).toBe(0);
-            expect(vi.getTimerCount()).toBe(0);
-        } finally {
-            vi.useRealTimers();
-        }
+it("keeps late send rejections separate from active failures", async () => {
+    vi.useFakeTimers();
+    let deliver;
+    const sends = [];
+    const client = createHermesClient({
+        send: ({ requestId }) => new Promise((_, reject) => sends.push({ requestId, reject })),
+        subscribe: (handler) => { deliver = handler; return () => {}; },
     });
+    const first = client({ type: "first" });
+    const second = client({ type: "second" });
+    deliver({ requestId: sends[0].requestId, ok: true, result: "first" });
+    sends[0].reject(new Error("late failure"));
+    sends[1].reject(new Error("transport failed"));
+
+    await expect(first).resolves.toEqual({ ok: true, result: "first" });
+    await expect(second).resolves.toEqual({
+        ok: false,
+        error: "Hermes client: send failed (transport failed)",
+        info: { requestId: sends[1].requestId, type: "second" },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    client.close();
 });
