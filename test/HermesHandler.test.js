@@ -457,6 +457,33 @@ describe("HermesHandler", () => {
         expect(res.result).toBe("via-send");
     });
 
+    it.each(["return", "throw"])("keeps a sent response across a later handler %s and middleware rewrite", async (outcome) => {
+        const buffer = new ArrayBuffer(4);
+        const hermes = new HermesHandler({
+            sendFirst: (_msg, ctx) => {
+                ctx.transfer(buffer);
+                ctx.send({ ok: true, result: buffer });
+                if (outcome === "throw") throw new Error("too late");
+                return "late return";
+            },
+        }, { logger: null });
+
+        let observed;
+        let signal;
+        hermes.use(async (_msg, ctx, next) => {
+            observed = await next();
+            signal = ctx.signal;
+            return "middleware rewrite";
+        });
+
+        const reply = await hermes.dispatch({ type: "sendFirst", requestId: "first" });
+        expect(reply).toBe(observed);
+        expect(reply).toEqual({ ok: true, result: buffer, requestId: "first" });
+        expect(Object.isFrozen(reply)).toBe(true);
+        expect(getTransferList(reply)[0]).toBe(buffer);
+        expect(signal.aborted).toBe(true);
+    });
+
     it("ignores multiple ctx.send calls and keeps first response", async () => {
         const hermes = new HermesHandler(
             {

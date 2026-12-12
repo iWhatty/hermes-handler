@@ -225,28 +225,16 @@ function composeMiddleware(middleware, terminal, msg, ctx, onMiddlewareError) {
 }
 
 /**
- * Attach transfer metadata after dispatch settles.
- *
- * @param {HermesResponse<any>} response
- * @param {Transferable[]} transferables
- * @returns {HermesResponse<any>}
- */
-function finalizeDispatchResponse(response, transferables) {
-    if (transferables.length > 0) setTransferList(response, transferables);
-    return response;
-}
-
-/**
- * Invoke one route and normalize every terminal outcome.
+ * Return the first sent reply or normalize the handler result for middleware.
  *
  * @param {HermesHandler} router
  * @param {string} type
  * @param {any} msg
  * @param {HermesContext} ctx
- * @param {{ responded: boolean, payloadToReturn: HermesResponse<any> }} state
+ * @param {{ sent: boolean, value: HermesResponse<any> }} reply
  * @returns {Promise<HermesResponse<any>>}
  */
-async function invokeRoute(router, type, msg, ctx, state) {
+async function invokeRoute(router, type, msg, ctx, reply) {
     const entry = router._handlers.get(type);
     if (!entry) return normalizePayload(router._onUnknown(msg, ctx), router._logger);
 
@@ -255,16 +243,16 @@ async function invokeRoute(router, type, msg, ctx, state) {
         const maybeReturn = await withTimeout(
             () => entry.handler(msg, ctx),
             effectiveTimeout,
-            () => new Error("Handler " + type + " timed out (" + effectiveTimeout + " ms)"),
+            () => new Error(`Handler ${type} timed out (${effectiveTimeout} ms)`),
         );
-        if (state.responded) return state.payloadToReturn;
+        if (reply.sent) return reply.value;
         if (maybeReturn === undefined) {
-            return { ok: false, error: "Handler " + type + " returned no response" };
+            return { ok: false, error: `Handler ${type} returned no response` };
         }
         return normalizePayload(maybeReturn, router._logger);
     } catch (err) {
-        safeLog(router._logger, "error", "[Hermes] Handler error for " + type + ":", err);
-        if (state.responded) return state.payloadToReturn;
+        safeLog(router._logger, "error", `[Hermes] Handler error for ${type}:`, err);
+        if (reply.sent) return reply.value;
         return router._errorEnvelope(err, msg, ctx);
     }
 }
@@ -564,9 +552,9 @@ export class HermesHandler {
         // Cooperative cancellation: handlers MAY honor ctx.signal
         const abortContext = createDispatchAbortContext();
 
-        const responseState = {
-            responded: false,
-            payloadToReturn: freezeNormalized({ ok: false, error: "No response" }, this._logger, reqId),
+        const reply = {
+            sent: false,
+            value: freezeNormalized({ ok: false, error: "No response" }, this._logger, reqId),
         };
 
         /** @type {Transferable[]} */
@@ -581,16 +569,14 @@ export class HermesHandler {
             signal: abortContext.signal,
             requestId: reqId,
             send: (/** @type {any} */payload) => {
-                if (responseState.responded) {
+                if (reply.sent) {
                     safeLog(this._logger, "warn", "[Hermes] Multiple send attempts", { type });
                     return;
                 }
 
-                responseState.responded = true;
-
-                // Freeze to prevent accidental mutation after responding
-                // (shallow freeze is enough and avoids surprising perf hits).
-                responseState.payloadToReturn = freezeNormalized(payload, this._logger, reqId);
+                // Claim the first reply before normalization can invoke user code.
+                reply.sent = true;
+                reply.value = freezeNormalized(payload, this._logger, reqId);
             },
             // Collect Transferables for the response. The list rides
             // OUTSIDE the (frozen) envelope in a WeakMap — see
@@ -604,11 +590,9 @@ export class HermesHandler {
 
         };
 
-        const handlerInvocation = () => invokeRoute(this, type, msg, ctx, responseState);
-
         const chain = composeMiddleware(
             this._middleware,
-            handlerInvocation,
+            () => invokeRoute(this, type, msg, ctx, reply),
             msg,
             ctx,
             (err) => {
@@ -619,19 +603,16 @@ export class HermesHandler {
 
         try {
             const chainResponse = await chain();
-            // If the chain returned a value (typical), normalize+send it.
-            // A ctx.send response wins when the chain returns nothing.
-            if (!responseState.responded && chainResponse !== undefined) {
-                ctx.send(chainResponse);
-            }
-            if (!responseState.responded) {
-                ctx.send({ ok: false, error: `Chain for ${type} returned no response` });
+            if (!reply.sent) {
+                ctx.send(chainResponse === undefined
+                    ? { ok: false, error: `Chain for ${type} returned no response` }
+                    : chainResponse);
             }
         } catch (err) {
             // Defensive: chain shouldn't throw (middleware/handler errors
             // are caught above), but if it does we want a clean envelope.
             safeLog(this._logger, "error", `[Hermes] Dispatch chain error for ${type}:`, err);
-            if (!responseState.responded) {
+            if (!reply.sent) {
                 ctx.send(this._errorEnvelope(err, msg, ctx));
             }
         } finally {
@@ -641,7 +622,8 @@ export class HermesHandler {
 
         // Error envelopes can carry transfer metadata too when a handler
         // transferred a value before throwing.
-        return finalizeDispatchResponse(responseState.payloadToReturn, transferables);
+        if (transferables.length > 0) setTransferList(reply.value, transferables);
+        return reply.value;
     }
 
     /**
