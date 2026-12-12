@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HermesHandler browser smoke</title>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import { HermesHandler } from "/dist/HermesHandler.js";
+import { createHermesClient } from "/dist/client.js";
+import { postMessageTransport, servePostMessage } from "/dist/transports/postmessage.js";
+
+const output = document.querySelector("#result");
+const check = (condition, message) => {
+    if (!condition) throw new Error(message);
+};
+const waitForTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+try {
+    const channel = new MessageChannel();
+    const router = new HermesHandler({
+        sum: (message) => message.payload.left + message.payload.right,
+        transfer: (message, ctx) => {
+            const source = new Uint8Array(message.payload.buffer);
+            const buffer = new Uint8Array(source.length);
+            buffer.set(source);
+            ctx.transfer(buffer.buffer);
+            return { buffer: buffer.buffer };
+        },
+    });
+    const stop = servePostMessage(router, channel.port1);
+    const dispatch = createHermesClient({
+        ...postMessageTransport(channel.port2),
+        defaultTimeoutMs: 1000,
+    });
+
+    const sum = await dispatch({ type: "sum", payload: { left: 19, right: 23 } });
+    check(sum.ok && sum.result === 42, "sum response was " + JSON.stringify(sum));
+
+    const input = new Uint8Array([3, 1, 4, 1, 5]).buffer;
+    const transferResponse = await dispatch({
+        type: "transfer",
+        payload: { buffer: input },
+        transfer: [input],
+    });
+    check(input.byteLength === 0, "request ArrayBuffer was not transferred");
+    check(
+        transferResponse.ok &&
+        transferResponse.result.buffer instanceof ArrayBuffer &&
+        transferResponse.result.buffer.byteLength === 5,
+        "response ArrayBuffer was not transferred",
+    );
+
+    const notices = [];
+    let resolveNotice;
+    const noticeReceived = new Promise((resolve) => { resolveNotice = resolve; });
+    const off = dispatch.on("notice", (payload) => {
+        notices.push(payload);
+        resolveNotice(payload);
+    });
+    channel.port1.postMessage({ type: "notice", payload: { source: "browser" } });
+    await Promise.race([
+        noticeReceived,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("broadcast timed out")), 500)),
+    ]);
+    check(notices.length === 1 && notices[0].source === "browser", "broadcast was not received");
+
+    off();
+    dispatch.close();
+    stop();
+    channel.port1.close();
+    channel.port2.close();
+    const closed = await dispatch({ type: "sum" });
+    check(!closed.ok && closed.info?.closed === true, "closed client accepted a request");
+    output.textContent = "PASS\nMessageChannel request/reply, transfer, broadcast, and shutdown";
+} catch (error) {
+    output.textContent = "FAIL\n" + (error?.stack || error);
+    document.title = "HermesHandler browser smoke failed";
+}
+</script>
