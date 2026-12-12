@@ -33,6 +33,10 @@ corepack pnpm pack --dry-run
 
 `dist/` is generated output. Do not edit or commit it.
 
+Both `test:package` and `check:packed` exercise a real Node worker through
+a transferred MessagePort. To repeat just that check after building, run
+`node scripts/check-worker.mjs`.
+
 ## Performance checks
 
 Run `corepack pnpm run check:bundles` to build browser ESM bundles through
@@ -54,9 +58,10 @@ do not gate `verify`.
 ## Browser checks
 
 For changes to messaging or transfers, run the browser smoke test separately.
-It builds the package and checks request delivery after a local abort, buffer
-transfer in both directions, broadcasts and shutdown in a real browser. Playwright intercepts
-the fixture requests locally. The default `verify` command needs no browser.
+It builds the package and checks MessageChannel and module Worker messaging,
+including requests initiated inside the Worker, buffer transfers, local aborts,
+broadcasts and shutdown. A temporary HTTP server on `127.0.0.1` serves the
+fixtures and built modules. The default `verify` command needs no browser.
 
 Install the Chromium binary once, then run the test.
 

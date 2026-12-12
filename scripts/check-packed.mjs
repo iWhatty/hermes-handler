@@ -56,7 +56,7 @@ try {
 
     // Copy the same checks outside this repository so self-references cannot
     // resolve to the working tree instead of the packed package.
-    const runtimeChecks = ["scripts/check-package-exports.mjs", "scripts/check-public-exports.mjs"];
+    const runtimeChecks = ["scripts/check-package-exports.mjs", "scripts/check-public-exports.mjs", "scripts/check-worker.mjs"];
     for (const name of [...runtimeChecks, "test/package-consumer.test-d.ts", "tsconfig.test-package.json"]) {
         const destination = join(consumer, name);
         await mkdir(dirname(destination), { recursive: true });
