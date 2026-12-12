@@ -26,6 +26,7 @@ export {
     HermesMiddleware,
     HermesRequestOf,
     HermesResponseOf,
+    HermesNormalizedResultOf,
     Routes,
     HermesClient,
     HermesClientRequest,

@@ -4,6 +4,7 @@ import {
     getTransferList,
     setTransferList,
     type HermesResponse,
+    type HermesNormalizedResultOf,
     type StrictHermesClient,
     type StrictHermesClientRequest,
 } from "hermes-handler";
@@ -110,9 +111,13 @@ const handlers = {
     ping: (_msg: {}) => "pong" as const,
     search: (msg?: { payload?: { query: string } }) => msg?.payload?.query,
     save: { handler: async (msg: { payload: { id: string } }) => msg.payload.id },
+    envelope: () => ({ ok: true as const, result: { count: 1 } }),
 };
 type SubpathStrictRoutes = StrictRoutes<typeof handlers>;
 const subpathStrict = createHermesClient<SubpathStrictRoutes, "strict">(transport);
+type ConsumerEnvelopeResult = HermesNormalizedResultOf<typeof handlers.envelope>;
+const consumerEnvelopeResult: ConsumerEnvelopeResult = { count: 1 };
+void consumerEnvelopeResult;
 
 type ConsumerStrictRoutes = {
     ping: { request: never; response: "pong" };
@@ -141,6 +146,11 @@ async function checkStrictConsumer() {
         type: "save", payload: { id: "item" }, transfer: [], timeoutMs: 100,
     });
     void result;
+    const envelope = await subpathStrict({ type: "envelope" });
+    if (envelope.ok) {
+        const count: number = envelope.result!.count;
+        void count;
+    }
 
     await consumerStrict({ type: "ping" });
     // @ts-expect-error public strict client rejects payload on ping

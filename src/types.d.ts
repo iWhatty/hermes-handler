@@ -115,6 +115,15 @@ export type HermesResponseOf<E> =
             ? Awaited<R>
             : never;
 
+type HermesNormalizedResult<T> =
+    T extends HermesOk<infer R> ? R
+        : T extends HermesErr ? never
+            : T;
+
+/** Extract the caller-facing result from a handler's normalized return. */
+export type HermesNormalizedResultOf<E> =
+    HermesNormalizedResult<HermesResponseOf<E>>;
+
 /** Derive a route table { [type]: { request, response } } from a handler map. */
 export type Routes<M extends HermesHandlerMap> = {
     [K in keyof M]: {
@@ -137,7 +146,7 @@ type StrictRequestOf<M> = M extends unknown
 export type StrictRoutes<M extends HermesHandlerMap> = {
     [K in keyof M]: {
         request: StrictRequestOf<StrictMessageOf<M[K]>>;
-        response: HermesResponseOf<M[K]>;
+        response: HermesNormalizedResultOf<M[K]>;
     };
 };
 

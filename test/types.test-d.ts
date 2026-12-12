@@ -10,6 +10,7 @@ import {
     createHermesClient,
     type ClientOf,
     type HermesResponse,
+    type HermesNormalizedResultOf,
     type Routes,
     type RoutesOf,
     type StrictHermesClient,
@@ -102,8 +103,12 @@ const strictHandlers = {
     noPayload: (): "ok" => "ok",
     optionalPayload: (msg: { payload?: { filter: string } }): number => msg.payload?.filter.length ?? 0,
     requiredPayload: (msg: { payload: { id: string } }): boolean => msg.payload.id.length > 0,
+    envelope: (): { ok: true; result: { count: number } } => ({ ok: true, result: { count: 1 } }),
 };
 type AppStrictRoutes = DeriveStrictRoutes<typeof strictHandlers>;
+type _NormalizedEnvelopeResult = HermesNormalizedResultOf<typeof strictHandlers.envelope>;
+const _normalizedEnvelopeResult: _NormalizedEnvelopeResult = { count: 1 };
+void _normalizedEnvelopeResult;
 
 const strictTransport = {
     send: (_msg: any) => {},
@@ -144,6 +149,11 @@ async function checkStrictClient() {
     if (required.ok) {
         const _value: boolean = required.result!;
         void _value;
+    }
+    const envelope = await strictClient({ type: "envelope" });
+    if (envelope.ok) {
+        const _count: number = envelope.result!.count;
+        void _count;
     }
     // @ts-expect-error requiredPayload rejects the wrong payload shape
     await strictClient({ type: "requiredPayload", payload: { filter: "open" } });
