@@ -44,8 +44,8 @@ measurements are local observations and do not gate `verify`.
 ## Browser checks
 
 For changes to messaging or transfers, run the browser smoke test separately.
-It builds the package and checks request delivery, buffer transfer in both
-directions, broadcasts and shutdown in a real browser. Playwright intercepts
+It builds the package and checks request delivery after a local abort, buffer
+transfer in both directions, broadcasts and shutdown in a real browser. Playwright intercepts
 the fixture requests locally. The default `verify` command needs no browser.
 
 Install the Chromium binary once, then run the test.

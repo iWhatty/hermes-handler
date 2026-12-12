@@ -15,8 +15,14 @@ const check = (condition, message) => {
 try {
     const channel = new MessageChannel();
     let replyBuffer;
+    let increments = 0;
     const router = new HermesHandler({
         sum: (message) => message.payload.left + message.payload.right,
+        increment: () => {
+            increments += 1;
+            return "incremented";
+        },
+        count: () => increments,
         transfer: (message, ctx) => {
             replyBuffer = message.payload.buffer;
             ctx.transfer(replyBuffer);
@@ -31,6 +37,14 @@ try {
 
     const sum = await dispatch({ type: "sum", payload: { left: 19, right: 23 } });
     check(sum.ok && sum.result === 42, "sum response was " + JSON.stringify(sum));
+
+    const controller = new AbortController();
+    const pending = dispatch({ type: "increment", signal: controller.signal });
+    controller.abort();
+    const aborted = await pending;
+    check(!aborted.ok && aborted.info?.aborted, "local abort failed");
+    const count = await dispatch({ type: "count" });
+    check(count.ok && count.result === 1, "aborted request did not reach the server");
 
     const input = new Uint8Array([3, 1, 4, 1, 5]).buffer;
     const transferResponse = await dispatch({
@@ -53,13 +67,22 @@ try {
     });
     check(notice.source === "browser", "unexpected broadcast");
 
-    dispatch.close();
+    let deliveredAfterClose = false;
+    await new Promise((resolve) => {
+        dispatch.on("shutdown", () => {
+            dispatch.close();
+            resolve();
+        });
+        dispatch.on("shutdown", () => { deliveredAfterClose = true; });
+        channel.port1.postMessage({ type: "shutdown" });
+    });
+    check(!deliveredAfterClose, "broadcast continued after client shutdown");
     stop();
     channel.port1.close();
     channel.port2.close();
     const closed = await dispatch({ type: "sum" });
     check(!closed.ok && closed.info?.closed === true, "closed client accepted a request");
-    output.textContent = "PASS\nMessageChannel request/reply, transfer, broadcast, and shutdown";
+    output.textContent = "PASS\nMessageChannel request/reply, local abort, transfer, broadcast, and shutdown";
 } catch (error) {
     output.textContent = "FAIL\n" + (error?.stack || error);
     document.title = "HermesHandler browser smoke failed";
