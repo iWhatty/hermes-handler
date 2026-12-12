@@ -35,11 +35,14 @@ corepack pnpm pack --dry-run
 
 ## Performance checks
 
-Run `corepack pnpm run bench` to rebuild the package and time direct dispatch,
-middleware, diagnostics and an in-memory client round trip. The script reports
-median microseconds per operation across 11 batches after warmup. Compare
-revisions on the same machine and Node version with other work paused. These
-measurements are local observations and do not gate `verify`.
+Run `corepack pnpm run bench` to rebuild the package and measure direct
+dispatch, middleware, diagnostics, a bounded concurrent in-memory client round
+trip, and broadcast fanout. The script reports warmed medians across 11 samples.
+Round trips use `µs/request`; fanout uses `µs/delivery` after multiplying by
+the subscriber count. Each batch validates response correlation, payloads,
+delivery counts, and cleanup. Compare revisions on the same machine and Node
+version with other work paused. These measurements are local observations and
+do not gate `verify`.
 
 ## Browser checks
 
