@@ -2,6 +2,10 @@
 
 What changed for people using the package, per release. Entries before 1.1.0 were reconstructed from git history.
 
+## Unreleased
+
+- Closing a client during request setup now stops the send and settles the request even when timeouts are disabled.
+
 ## 1.3.0 — 2026-11-21
 
 - **Behaviour change:** `defineBoundary` now throws when a `from` entry or `trusted` is not `'any'`, `'page'`, `'extension'` or `'extension:<name>'` (name: letters, digits, `_`, `-`, `.`), naming each bad entry. Such rows, for example `from: 'pages'`, never matched a sender before; `trusted: 'any'` never trusted anyone and is now refused too.

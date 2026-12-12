@@ -189,6 +189,8 @@ export function createHermesClient(opts) {
             }));
         }
 
+        // Request getters and idGen can close the client before it owns a pending entry.
+        if (closed) return Promise.resolve(closedResponse({ type }));
         if (timeoutMs != null && typeof timeoutMs !== "number") {
             return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
                 ok: false,
@@ -215,6 +217,11 @@ export function createHermesClient(opts) {
                     error: "Hermes client: idGen must return a non-empty string",
                     info: { type },
                 });
+                return;
+            }
+
+            if (closed) {
+                resolve(closedResponse({ requestId, type }));
                 return;
             }
 
@@ -271,6 +278,7 @@ export function createHermesClient(opts) {
                         settle({ ok: false, error: "Aborted", info: { aborted: true, requestId } });
                         return;
                     }
+                    if (settled) return;
                     signalHandler = () => {
                         settle({ ok: false, error: "Aborted", info: { aborted: true, requestId } });
                     };

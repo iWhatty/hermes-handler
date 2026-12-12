@@ -651,6 +651,55 @@ describe("createHermesClient", () => {
         expect(unsubscribe).toHaveBeenCalledTimes(1);
     });
 
+    it.each([0, 5000])("stops dispatch when idGen closes the client (timeout %i)", async (timeoutMs) => {
+        const send = vi.fn();
+        const signal = new AbortController().signal;
+        const listen = vi.spyOn(signal, "addEventListener");
+        const dispatch = createHermesClient({
+            send,
+            subscribe: () => () => {},
+            idGen: () => {
+                dispatch.close();
+                return "last-id";
+            },
+        });
+
+        const result = dispatch({ type: "ping", timeoutMs, signal });
+        expect(send).not.toHaveBeenCalled();
+        expect(listen).not.toHaveBeenCalled();
+        await expect(result).resolves.toMatchObject({
+            ok: false,
+            info: { closed: true, type: "ping", requestId: "last-id" },
+        });
+    });
+
+    it("does not generate an ID when a request getter closes the client", async () => {
+        const send = vi.fn();
+        const idGen = vi.fn(() => "unexpected");
+        const dispatch = createHermesClient({ send, subscribe: () => () => {}, idGen });
+        const result = dispatch({
+            type: "ping",
+            get payload() { dispatch.close(); return null; },
+        });
+        expect(idGen).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+        await expect(result).resolves.toMatchObject({ ok: false, info: { closed: true } });
+    });
+
+    it("does not attach a listener after an aborted getter closes the client", async () => {
+        const send = vi.fn();
+        const dispatch = createHermesClient({ send, subscribe: () => () => {} });
+        const signal = {
+            get aborted() { dispatch.close(); return false; },
+            addEventListener: vi.fn(),
+        };
+        await expect(dispatch({ type: "ping", signal })).resolves.toMatchObject({
+            ok: false, info: { closed: true },
+        });
+        expect(signal.addEventListener).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+    });
+
     it("resolves an error without sending when idGen throws", async () => {
         const send = vi.fn();
         const dispatch = createHermesClient({
