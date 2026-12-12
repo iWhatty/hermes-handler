@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { HermesHandler } from "hermes-handler";
 import { createHermesClient } from "hermes-handler/client";
@@ -8,184 +9,89 @@ const BATCH_SIZE = 2_000;
 const CONCURRENCY = 32;
 const FANOUT = 8;
 
-function assert(condition, message) {
-    if (!condition) throw new Error(message);
-}
-
-/**
- * Run a bounded number of async operations without creating an unbounded
- * number of in-flight requests.
- * @param {number} count
- * @param {number} limit
- * @param {(index: number) => Promise<unknown>} operation
- * @returns {Promise<unknown[]>}
- */
-async function mapConcurrent(count, limit, operation) {
-    const results = new Array(count);
-    let next = 0;
-    const worker = async () => {
-        while (true) {
-            const index = next;
-            next += 1;
-            if (index >= count) return;
-            results[index] = await operation(index);
-        }
-    };
-    await Promise.all(Array.from({ length: Math.min(count, limit) }, worker));
-    return results;
-}
-
-/**
- * @param {string} name
- * @param {() => Promise<void>} operation
- * @param {number} operationsPerBatch
- * @param {string} unit
- */
-async function benchmark(name, operation, operationsPerBatch, unit) {
-    await operation();
+async function benchmark(name, batch, unit, operations = BATCH_SIZE) {
     const samples = [];
-    for (let index = 0; index < WARMUPS + SAMPLES; index += 1) {
+    for (let i = 0; i < WARMUPS + SAMPLES; i++) {
         const started = performance.now();
-        await operation();
+        await batch();
         const elapsed = performance.now() - started;
-        if (index >= WARMUPS) samples.push(elapsed * 1000 / operationsPerBatch);
+        if (i >= WARMUPS) samples.push(elapsed * 1000 / operations);
     }
     samples.sort((left, right) => left - right);
     const median = samples[Math.floor(samples.length / 2)];
-    console.log(name + ": " + median.toFixed(2) + " " + unit);
+    console.log(`${name}: ${median.toFixed(2)} µs/${unit}`);
 }
 
-function makeRouter(options = {}) {
+function makeRouter(options) {
     return new HermesHandler({
         add: (message) => message.payload + 1,
     }, { logger: null, ...options });
 }
 
-async function serialDispatchBatch(router, expected) {
-    for (let index = 0; index < BATCH_SIZE; index += 1) {
-        const reply = await router.dispatch({ type: "add", payload: expected - 1 });
-        assert(reply.ok && reply.result === expected, "dispatch returned an unexpected response");
-    }
+function measureDispatch(name, router) {
+    return benchmark(name, async () => {
+        for (let i = 0; i < BATCH_SIZE; i++) {
+            const reply = await router.dispatch({ type: "add", payload: 2 });
+            assert(reply.ok && reply.result === 3, "unexpected dispatch result");
+        }
+    }, "dispatch");
 }
 
-console.log("Node " + process.version + " · median of " + SAMPLES + " batches after " + WARMUPS + " warmups");
-
-const defaultRouter = makeRouter();
-await benchmark(
-    "dispatch/default-timeout",
-    () => serialDispatchBatch(defaultRouter, 3),
-    BATCH_SIZE,
-    "µs/dispatch",
-);
-
-const timeoutDisabled = makeRouter({ timeoutMs: 0 });
-await benchmark(
-    "dispatch/timeout-disabled",
-    () => serialDispatchBatch(timeoutDisabled, 3),
-    BATCH_SIZE,
-    "µs/dispatch",
-);
-
-const middleware = makeRouter();
-middleware.use(async (_message, _context, next) => next());
-await benchmark(
-    "dispatch/middleware",
-    () => serialDispatchBatch(middleware, 3),
-    BATCH_SIZE,
-    "µs/dispatch",
-);
-
-const diagnostics = new HermesHandler({
+console.log(`Node ${process.version} · median of ${SAMPLES} batches of ${BATCH_SIZE} after ${WARMUPS} warmups`);
+await measureDispatch("dispatch/default-timeout", makeRouter());
+await measureDispatch("dispatch/timeout-disabled", makeRouter({ timeoutMs: 0 }));
+await measureDispatch("dispatch/middleware", makeRouter().use(async (_msg, _ctx, next) => next()));
+await measureDispatch("dispatch/diagnostics", new HermesHandler({
     add: () => ({ ok: true, result: 3, info: { elapsed: 1 }, count: 1 }),
-}, { logger: null });
-await benchmark(
-    "dispatch/diagnostics",
-    async () => {
-        for (let index = 0; index < BATCH_SIZE; index += 1) {
-            const reply = await diagnostics.dispatch({ type: "add" });
-            assert(reply.ok && reply.result === 3, "diagnostic dispatch returned an unexpected response");
-        }
-    },
-    BATCH_SIZE,
-    "µs/dispatch",
-);
+}, { logger: null }));
 
-const server = new HermesHandler({
-    add: (message) => ({ value: message.payload, requestId: message.requestId }),
-}, { logger: null });
+const server = makeRouter();
 let receive;
 let nextId = 0;
 const client = createHermesClient({
     defaultTimeoutMs: 1_000,
     idGen: () => "bench-" + nextId++,
-    send: (message) => server.dispatch(message).then((reply) => receive(reply)),
+    send: (message) => server.dispatch(message).then(receive),
     subscribe: (handler) => {
         receive = handler;
         return () => { receive = null; };
     },
 });
 
-try {
-    await benchmark(
-        "client/in-memory-roundtrip-" + CONCURRENCY + "-concurrent",
-        async () => {
-            const replies = await mapConcurrent(BATCH_SIZE, CONCURRENCY, (index) =>
-                client({ type: "add", payload: index }));
-            const ids = new Set();
-            replies.forEach((reply, index) => {
-                assert(
-                    reply.ok &&
-                    reply.result?.value === index &&
-                    typeof reply.result.requestId === "string",
-                    "round-trip correlation or payload mismatch",
-                );
-                ids.add(reply.result.requestId);
-            });
-            assert(ids.size === BATCH_SIZE, "round-trip request IDs were not unique");
-        },
-        BATCH_SIZE,
-        "µs/request",
-    );
-} finally {
-    client.close();
-    assert(receive === null, "round-trip client did not unsubscribe");
+function measureRoundTrips(concurrency) {
+    return benchmark(`client/in-memory-roundtrip-${concurrency}`, async () => {
+        // Each worker holds at most one pending call. All payloads in the
+        // batch are distinct so crossed replies fail the correlation check.
+        let next = 0;
+        const worker = async () => {
+            while (next < BATCH_SIZE) {
+                const index = next++;
+                const reply = await client({ type: "add", payload: index });
+                assert(reply.ok && reply.result === index + 1, "round-trip correlation failed");
+            }
+        };
+        await Promise.all(Array.from({ length: concurrency }, worker));
+    }, "request");
 }
 
-const subscribers = new Set();
-const listeners = Array.from({ length: FANOUT }, () => []);
-const broadcastClients = listeners.map((received) => {
-    const broadcastClient = createHermesClient({
-        send: () => {},
-        subscribe: (handler) => {
-            subscribers.add(handler);
-            return () => subscribers.delete(handler);
-        },
-    });
-    broadcastClient.on("notice", (payload) => received.push(payload));
-    return broadcastClient;
-});
-
 try {
-    await benchmark(
-        "broadcast/fanout-" + FANOUT,
-        async () => {
-            const sequence = listeners[0].length;
-            for (let index = 0; index < BATCH_SIZE; index += 1) {
-                const message = { type: "notice", payload: { sequence: sequence + index } };
-                for (const handler of subscribers) handler(message);
-            }
-            listeners.forEach((received, subscriber) => {
-                assert(
-                    received.length === sequence + BATCH_SIZE &&
-                    received.slice(sequence).every((payload, index) => payload.sequence === sequence + index),
-                    "broadcast delivery mismatch for subscriber " + subscriber,
-                );
-            });
-        },
-        BATCH_SIZE * FANOUT,
-        "µs/delivery",
-    );
+    await measureRoundTrips(1);
+    await measureRoundTrips(CONCURRENCY);
+
+    // Measure the public client's own fanout. Keep only a sequence counter
+    // per listener and check it outside the callbacks (which isolate throws).
+    const counts = Array(FANOUT).fill(0);
+    counts.forEach((_, index) => {
+        client.on("notice", (sequence) => {
+            counts[index] = counts[index] === sequence ? sequence + 1 : NaN;
+        });
+    });
+    await benchmark(`broadcast/fanout-${FANOUT}`, () => {
+        counts.fill(0);
+        for (let i = 0; i < BATCH_SIZE; i++) receive({ type: "notice", payload: i });
+        assert(counts.every((count) => count === BATCH_SIZE), "broadcast delivery mismatch");
+    }, "delivery", BATCH_SIZE * FANOUT);
 } finally {
-    broadcastClients.forEach((broadcastClient) => broadcastClient.close());
-    assert(subscribers.size === 0, "broadcast clients did not unsubscribe");
+    client.close();
+    assert.equal(receive, null, "client did not unsubscribe");
 }
