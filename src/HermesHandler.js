@@ -137,31 +137,12 @@ function readSenderTabId(sender) {
 }
 
 /**
- * Create best-effort cooperative cancellation state without allowing a broken
- * AbortController implementation to change dispatch settlement.
- * @returns {{ signal: AbortSignal|undefined, abort: () => void }}
+ * @param {AbortController | undefined} controller
  */
-function createDispatchAbortContext() {
-    let controller;
-    try {
-        if (typeof AbortController === "undefined") {
-            return { signal: undefined, abort: () => {} };
-        }
-        controller = new AbortController();
-    } catch {
-        return { signal: undefined, abort: () => {} };
-    }
-
-    let signal;
-    try { signal = controller.signal; } catch { signal = undefined; }
-
-    return {
-        signal,
-        abort: () => {
-            try { controller.abort(); } catch { /* cleanup is best-effort */ }
-        },
-    };
+function abortDispatch(controller) {
+    try { controller?.abort(); } catch { /* cleanup is best-effort */ }
 }
+
 /** @param {any} type */
 function validateRouteName(type) {
     if (typeof type !== "string" || type.length === 0) {
@@ -551,8 +532,11 @@ export class HermesHandler {
 
         // Most handlers never read ctx.signal. A first read after dispatch
         // (for example, by work that outlived its timeout) must see it aborted.
-        /** @type {ReturnType<typeof createDispatchAbortContext> | undefined} */
-        let abortContext;
+        /** @type {AbortController | undefined} */
+        let controller;
+        /** @type {AbortSignal | undefined} */
+        let signal;
+        let signalInitialized = false;
         let finished = false;
 
         /** @type {{ sent: boolean, value: HermesResponse<any> | undefined }} */
@@ -568,17 +552,21 @@ export class HermesHandler {
             // before dispatch, including an intentional `undefined` value.
             tabId: arguments.length >= 4 ? tabId : readSenderTabId(sender),
             get signal() {
-                if (!abortContext) {
-                    abortContext = createDispatchAbortContext();
-                    if (finished) abortContext.abort();
+                if (!signalInitialized) {
+                    signalInitialized = true;
+                    try {
+                        controller = new AbortController();
+                        signal = controller.signal;
+                    } catch { /* absent or broken AbortController */ }
+                    if (finished) abortDispatch(controller);
                 }
-                return abortContext.signal;
+                return signal;
             },
             set signal(value) {
                 // Middleware can replace the exposed signal. Only the router's
                 // original controller belongs to this dispatch.
-                if (abortContext) abortContext.signal = value;
-                else abortContext = { signal: value, abort() {} };
+                signalInitialized = true;
+                signal = value;
             },
             requestId: reqId,
             send: (/** @type {any} */payload) => {
@@ -637,7 +625,7 @@ export class HermesHandler {
         } finally {
             // NOTE: Abort does not stop JS execution, but lets handlers cooperate.
             finished = true;
-            abortContext?.abort();
+            abortDispatch(controller);
         }
 
         // Error envelopes can carry transfer metadata too when a handler
