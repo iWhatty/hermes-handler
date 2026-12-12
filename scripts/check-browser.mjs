@@ -1,32 +1,37 @@
-import { fileURLToPath } from "node:url";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { chromium, firefox, webkit } from "playwright-core";
 
 const engines = { chromium, firefox, webkit };
 const requested = process.argv.slice(2);
 if (!requested.length) requested.push("chromium");
 
-const origin = "http://127.0.0.1";
 const root = new URL("../", import.meta.url);
 
-// Serve just the fixture and built modules inside Playwright. No listening
-// port or external network access is needed for this test.
-async function serveFixture(route) {
-    const url = new URL(route.request().url());
-    if (url.origin !== origin) return route.abort();
-    const path = url.pathname;
-    if (path === "/") {
-        return route.fulfill({ path: fileURLToPath(new URL("test/browser/message-channel.html", root)) });
+// Page interception doesn't reliably cover module Worker imports in every
+// engine. Serve only the fixtures and built modules on an ephemeral local port.
+const server = createServer(async ({ url }, response) => {
+    const page = url === "/";
+    if (!page && !/^\/(?:dist\/(?:[\w-]+\/)*[\w-]+|test\/browser\/worker-(?:client|server))\.js$/.test(url)) {
+        return response.writeHead(404).end();
     }
-    if (/^\/dist\/(?:[\w-]+\/)*[\w-]+\.js$/.test(path)) {
-        return route.fulfill({ path: fileURLToPath(new URL(path.slice(1), root)) });
+    try {
+        const body = await readFile(new URL(page ? "test/browser/message-channel.html" : url.slice(1), root));
+        response.writeHead(200, { "Content-Type": page ? "text/html" : "text/javascript" }).end(body);
+    } catch {
+        response.writeHead(404).end();
     }
-    if (/^\/test\/browser\/worker-[\w-]+\.js$/.test(path)) {
-        return route.fulfill({ path: fileURLToPath(new URL(path.slice(1), root)) });
-    }
-    return route.fulfill({ status: 404 });
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+try {
+    for (const name of requested) await checkBrowser(name);
+} finally {
+    server.close();
 }
 
-for (const name of requested) {
+async function checkBrowser(name) {
     if (!Object.hasOwn(engines, name)) throw new Error(`Unknown browser: ${name}`);
     const browser = await engines[name].launch(name === "chromium"
         ? { executablePath: process.env.HERMES_BROWSER, chromiumSandbox: true }
@@ -34,8 +39,7 @@ for (const name of requested) {
     try {
         const page = await browser.newPage();
         page.on("pageerror", (error) => console.error(error));
-        await page.route("**/*", serveFixture);
-        await page.goto(origin);
+        await page.goto(`http://127.0.0.1:${server.address().port}/`);
         const result = page.locator("#result").filter({ hasText: /^(PASS|FAIL)/ });
         const message = await result.textContent({ timeout: 10_000 });
         if (!message.startsWith("PASS")) throw new Error(`${name}: ${message}`);
