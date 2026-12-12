@@ -74,6 +74,7 @@ describe("chromeRuntimeTransport", () => {
     it.each([
         ["a synchronous throw", () => { throw new Error("runtime unavailable"); }],
         ["a rejected Promise", () => Promise.reject(new Error("no receiving end"))],
+        ["a rejection that cannot be stringified", () => Promise.reject(Object.create(null))],
     ])("turns %s into a correlated client error envelope", async (_description, sendMessage) => {
         const runtime = {
             runtime: {
@@ -87,6 +88,7 @@ describe("chromeRuntimeTransport", () => {
         });
 
         const response = await dispatch({ type: "ping" });
+        dispatch.close();
 
         expect(response).toMatchObject({
             ok: false,

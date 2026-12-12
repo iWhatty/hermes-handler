@@ -30,6 +30,7 @@
  *   Useful for tests.
  */
 
+import { toErrorString } from "../internal/errors.js";
 import { defineTransport } from "./_base.js";
 
 /**
@@ -84,10 +85,9 @@ export function chromeRuntimeTransport(opts = {}) {
             // The client can correlate only requests that supplied an id.
             // Raw adapter sends without one should remain fire-and-forget.
             if (typeof msg?.requestId !== "string" || msg.requestId.length === 0) return;
-            const message = err instanceof Error ? err.message : String(err);
             fanout({
                 ok: false,
-                error: `Hermes client: send failed (${message})`,
+                error: `Hermes client: send failed (${toErrorString(err)})`,
                 info: { requestId: msg.requestId, type: msg.type },
                 requestId: msg.requestId,
             });
