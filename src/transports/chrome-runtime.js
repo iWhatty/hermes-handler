@@ -46,34 +46,12 @@ export function chromeRuntimeTransport(opts = {}) {
 
     /** @type {Set<(msg: any) => void>} */
     const handlers = new Set();
-    let listenerAttached = false;
-    /** @type {((msg: any) => void) | null} */
-    let attachedListener = null;
 
     /** @param {any} msg */
     const fanout = (msg) => {
-        for (const h of handlers) h(msg);
-    };
-
-    const ensureListener = () => {
-        if (listenerAttached) return;
-        attachedListener = fanout;
-        try {
-            r.runtime.onMessage.addListener(attachedListener);
-            listenerAttached = true;
-        } catch (setupError) {
-            const failedListener = attachedListener;
-            attachedListener = null;
-            try { r.runtime.onMessage.removeListener(failedListener); } catch { /* preserve setupError */ }
-            throw setupError;
+        for (const handler of [...handlers]) {
+            if (handlers.has(handler)) handler(msg);
         }
-    };
-
-    const detachListenerIfUnused = () => {
-        if (!listenerAttached || handlers.size > 0) return;
-        r.runtime.onMessage.removeListener(attachedListener);
-        attachedListener = null;
-        listenerAttached = false;
     };
 
     /** @param {any} msg */
@@ -122,19 +100,24 @@ export function chromeRuntimeTransport(opts = {}) {
 
     /** @param {(msg: any) => void} handler */
     const subscribe = (handler) => {
+        const first = handlers.size === 0;
         handlers.add(handler);
-        try {
-            ensureListener();
-        } catch (setupError) {
-            handlers.delete(handler);
-            throw setupError;
+        if (first) {
+            try {
+                r.runtime.onMessage.addListener(fanout);
+            } catch (setupError) {
+                handlers.delete(handler);
+                try { r.runtime.onMessage.removeListener(fanout); } catch { /* preserve setupError */ }
+                throw setupError;
+            }
         }
         let subscribed = true;
         return () => {
             if (!subscribed) return;
             subscribed = false;
-            handlers.delete(handler);
-            detachListenerIfUnused();
+            if (handlers.delete(handler) && handlers.size === 0) {
+                r.runtime.onMessage.removeListener(fanout);
+            }
         };
     };
 

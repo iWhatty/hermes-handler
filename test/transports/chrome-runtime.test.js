@@ -134,32 +134,23 @@ describe("chromeRuntimeTransport", () => {
     });
 
     it("rolls back a failed listener attachment before a later subscription", () => {
-        const listeners = new Set();
+        const runtime = makeFakeRuntime();
         const setupError = new Error("listener setup failed");
-        let failNextAdd = true;
-        const runtime = {
-            runtime: {
-                onMessage: {
-                    addListener: (listener) => {
-                        if (failNextAdd) {
-                            failNextAdd = false;
-                            throw setupError;
-                        }
-                        listeners.add(listener);
-                    },
-                    removeListener: (listener) => listeners.delete(listener),
-                },
-                sendMessage: () => {},
-            },
-            _fanout: (message) => {
-                for (const listener of listeners) listener(message);
-            },
-        };
+        const events = runtime.runtime.onMessage;
+        const { addListener, removeListener } = events;
+        vi.spyOn(events, "addListener").mockImplementationOnce((listener) => {
+            addListener(listener);
+            throw setupError;
+        });
+        vi.spyOn(events, "removeListener").mockImplementationOnce((listener) => {
+            removeListener(listener);
+            throw new Error("rollback failed");
+        });
         const transport = chromeRuntimeTransport({ runtime });
         const staleHandler = vi.fn();
 
         expect(() => transport.subscribe(staleHandler)).toThrow(setupError);
-        expect(listeners.size).toBe(0);
+        expect(runtime._listenerCount()).toBe(0);
 
         const activeHandler = vi.fn();
         const unsubscribe = transport.subscribe(activeHandler);
@@ -168,7 +159,38 @@ describe("chromeRuntimeTransport", () => {
         expect(staleHandler).not.toHaveBeenCalled();
         expect(activeHandler).toHaveBeenCalledTimes(1);
         unsubscribe();
-        expect(listeners.size).toBe(0);
+        expect(runtime._listenerCount()).toBe(0);
+    });
+
+    it("reattaches after the runtime removes a listener and then throws", () => {
+        const runtime = makeFakeRuntime();
+        const events = runtime.runtime.onMessage;
+        const { removeListener } = events;
+        vi.spyOn(events, "removeListener").mockImplementationOnce((listener) => {
+            removeListener(listener);
+            throw new Error("runtime closed");
+        });
+        const transport = chromeRuntimeTransport({ runtime });
+        const unsubscribe = transport.subscribe(() => {});
+        expect(unsubscribe).toThrow("runtime closed");
+
+        const next = vi.fn();
+        const stop = transport.subscribe(next);
+        runtime._fanout({ type: "ping" });
+        expect(next).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it("does not deliver the same message to new subscribers during fanout", () => {
+        const runtime = makeFakeRuntime();
+        const transport = chromeRuntimeTransport({ runtime });
+        const next = vi.fn();
+        const stop = transport.subscribe(() => transport.subscribe(next));
+        runtime._fanout({ type: "ping" });
+        stop();
+        expect(next).not.toHaveBeenCalled();
+        runtime._fanout({ type: "pong" });
+        expect(next).toHaveBeenCalledWith({ type: "pong" });
     });
 
     it("throws when no runtime is available", () => {

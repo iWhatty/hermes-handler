@@ -4,6 +4,7 @@ What changed for people using the package, per release. Entries before 1.1.0 wer
 
 ## Unreleased
 
+- The Chrome transport can subscribe again after listener setup or teardown fails, without delivering messages to a failed subscriber.
 - **Behaviour change:** Broadcasts skip handlers removed during delivery and stop on `close()`. New or re-added subscriptions start with the next broadcast.
 - Response normalization now reads each handler result field once, so getters that return a value only on the first read work reliably.
 - **Behaviour change:** Requests with a `tabId` now fail if `tabs.sendMessage` is unavailable. They previously went to `runtime.sendMessage` instead.
