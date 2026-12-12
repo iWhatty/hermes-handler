@@ -85,7 +85,79 @@ try {
     channel.port2.close();
     const closed = await dispatch({ type: "sum" });
     check(!closed.ok && closed.info?.closed === true, "closed client accepted a request");
-    output.textContent = "PASS\nMessageChannel clone failure recovery, request/reply, local abort, transfer, broadcast, and shutdown";
+
+    const worker = new Worker("/test/browser/worker-server.js", { type: "module" });
+    const workerDispatch = createHermesClient({
+        ...postMessageTransport(worker),
+        defaultTimeoutMs: 1000,
+    });
+    try {
+        const workerSum = await workerDispatch({ type: "sum", payload: { left: 20, right: 22 } });
+        check(workerSum.ok && workerSum.result === 42, "worker request/reply failed");
+
+        const workerInput = new Uint8Array([8, 6, 7, 5, 3, 0, 9]).buffer;
+        const workerTransfer = await workerDispatch({
+            type: "transfer",
+            payload: { buffer: workerInput },
+            transfer: [workerInput],
+        });
+        check(workerInput.byteLength === 0, "worker request buffer was not transferred");
+        check(
+            workerTransfer.ok &&
+            workerTransfer.result.buffer instanceof ArrayBuffer &&
+            new Uint8Array(workerTransfer.result.buffer).join() === "8,6,7,5,3,0,9",
+            "worker response buffer contents changed",
+        );
+
+        const ready = new Promise((resolve, reject) => {
+            const off = workerDispatch.on("worker.ready", (payload) => {
+                off();
+                resolve(payload);
+            });
+            worker.addEventListener("error", (error) => {
+                off();
+                reject(error);
+            }, { once: true });
+        });
+        const pendingWorkerRequest = workerDispatch({ type: "pending" });
+        const readyPayload = await ready;
+        check(typeof readyPayload.requestId === "string", "worker did not acknowledge pending work");
+        await worker.terminate();
+        workerDispatch.close();
+        const closedWorkerRequest = await pendingWorkerRequest;
+        check(
+            !closedWorkerRequest.ok && closedWorkerRequest.info?.closed === true,
+            "worker termination did not settle the pending request",
+        );
+    } finally {
+        workerDispatch.close();
+        await worker.terminate();
+    }
+
+    const reverseWorker = new Worker("/test/browser/worker-client.js", { type: "module" });
+    const reverseStop = servePostMessage(new HermesHandler({
+        reverse: (message) => message.payload.source + "-ok",
+    }), reverseWorker);
+    try {
+        const reverseResponse = await new Promise((resolve, reject) => {
+            const onMessage = (event) => {
+                if (event.data?.type !== "reverse.result") return;
+                reverseWorker.removeEventListener("message", onMessage);
+                resolve(event.data.payload);
+            };
+            reverseWorker.addEventListener("message", onMessage);
+            reverseWorker.addEventListener("error", reject, { once: true });
+        });
+        check(
+            reverseResponse.ok && reverseResponse.result === "worker-ok",
+            "worker-to-page request/reply failed: " + JSON.stringify(reverseResponse),
+        );
+    } finally {
+        reverseStop();
+        await reverseWorker.terminate();
+    }
+
+    output.textContent = "PASS\nMessageChannel and module Worker request/reply, local abort, transfer, broadcast, shutdown, and reverse direction";
 } catch (error) {
     output.textContent = "FAIL\n" + (error?.stack || error);
     document.title = "HermesHandler browser smoke failed";

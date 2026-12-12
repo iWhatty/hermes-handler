@@ -20,6 +20,9 @@ async function serveFixture(route) {
     if (/^\/dist\/(?:[\w-]+\/)*[\w-]+\.js$/.test(path)) {
         return route.fulfill({ path: fileURLToPath(new URL(path.slice(1), root)) });
     }
+    if (/^\/test\/browser\/worker-[\w-]+\.js$/.test(path)) {
+        return route.fulfill({ path: fileURLToPath(new URL(path.slice(1), root)) });
+    }
     return route.fulfill({ status: 404 });
 }
 
