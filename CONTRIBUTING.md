@@ -56,6 +56,16 @@ corepack pnpm exec playwright-core install firefox webkit
 corepack pnpm run test:browser chromium firefox webkit
 ```
 
+For Chrome runtime changes, run the Manifest V3 check with the Playwright
+Chromium installation. It creates a temporary extension and profile, sends a
+message from a content script to the worker and back to the tab, and checks
+listener ownership and the missing tabs API. Leave `HERMES_BROWSER` unset
+unless your executable supports loading unpacked extensions.
+
+```sh
+corepack pnpm run test:extension
+```
+
 ## Contribution expectations
 
 - Keep the runtime dependency-free unless maintainers explicitly approve a dependency.
