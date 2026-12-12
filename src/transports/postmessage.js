@@ -30,17 +30,17 @@
 
 /**
  * @typedef {Object} PostMessageTransportOptions
- * @property {Record<string, any>} [outbound]
+ * @property {Record<string, any> | undefined} [outbound]
  *   Fields merged onto every outbound message (alongside the canonical
  *   `{ type, payload, requestId }` envelope).
- * @property {Record<string, any>} [inbound]
+ * @property {Record<string, any> | undefined} [inbound]
  *   Fields the inbound message must match. If any key disagrees, the
  *   message is dropped silently. Useful for filtering out cross-extension
  *   chatter on `window.postMessage`.
- * @property {string} [targetOrigin='*']
+ * @property {string | undefined} [targetOrigin='*']
  *   `window.postMessage` targetOrigin. Defaults to '*' (matches the
  *   pre-adapter manual usage). Restrict in production.
- * @property {(MessageEvent: any) => boolean} [filter]
+ * @property {((event: any) => boolean) | undefined} [filter]
  *   Extra inbound predicate. Returns true to accept. Composes with
  *   `inbound`.
  */
@@ -172,14 +172,14 @@ export function postMessageTransport(target, opts = {}) {
 
 /**
  * @typedef {Object} ServePostMessageOptions
- * @property {Record<string, any>} [outbound]
+ * @property {Record<string, any> | undefined} [outbound]
  *   Fields merged onto every outbound response envelope.
- * @property {Record<string, any>} [inbound]
+ * @property {Record<string, any> | undefined} [inbound]
  *   Fields an inbound request must match; mismatches are dropped
  *   silently. Mirror of `postMessageTransport`'s discriminators.
- * @property {string} [targetOrigin='*']
+ * @property {string | undefined} [targetOrigin='*']
  *   Window#postMessage targetOrigin for responses. Restrict in production.
- * @property {(event: any) => boolean} [filter]
+ * @property {((event: any) => boolean) | undefined} [filter]
  *   Extra inbound predicate. Returns true to accept.
  */
 

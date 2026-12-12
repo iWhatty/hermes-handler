@@ -76,10 +76,16 @@ if (refusal?.info.code === "FEATURE_HELD") {
     void invalid;
 }
 
-const postOptions: PostMessageTransportOptions = {};
-const serveOptions: ServePostMessageOptions = {};
-const chromeOptions: ChromeRuntimeTransportOptions = {};
-const broadcastOptions: BroadcastChannelTransportOptions = {};
+// Consumers with exactOptionalPropertyTypes can forward unset overrides.
+const postOptions: PostMessageTransportOptions = {
+    outbound: undefined,
+    inbound: undefined,
+    targetOrigin: undefined,
+    filter: undefined,
+};
+const serveOptions: ServePostMessageOptions = { ...postOptions };
+const chromeOptions: ChromeRuntimeTransportOptions = { tabId: undefined };
+const broadcastOptions: BroadcastChannelTransportOptions = { Channel: undefined };
 
 postMessageTransport(endpoint, postOptions);
 servePostMessage(router, endpoint, serveOptions);

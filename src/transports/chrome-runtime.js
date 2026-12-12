@@ -21,7 +21,7 @@
 
 /**
  * @typedef {Object} ChromeRuntimeTransportOptions
- * @property {number} [tabId]
+ * @property {number | undefined} [tabId]
  *   If set, messages require `chrome.tabs.sendMessage(tabId, ...)`. Otherwise
  *   they go to `chrome.runtime.sendMessage(...)` (background SW or other
  *   extension contexts).
