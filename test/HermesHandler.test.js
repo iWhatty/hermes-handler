@@ -976,6 +976,44 @@ describe("HermesHandler", () => {
         expect(saw).toBe(true);
     });
 
+    it("skips unused controllers and aborts a signal first read after dispatch", async () => {
+        let created = 0;
+        let saved;
+        class CountingController extends AbortController {
+            constructor() {
+                super();
+                created++;
+            }
+        }
+        await withAbortController(CountingController, async () => {
+            const hermes = new HermesHandler({
+                ping: (_msg, ctx) => { saved = ctx; return "pong"; },
+            });
+            await hermes.dispatch({ type: "ping" });
+            expect(created).toBe(0);
+            const signal = saved.signal;
+            expect(signal.aborted).toBe(true);
+            expect(saved.signal).toBe(signal);
+            expect(created).toBe(1);
+        });
+    });
+
+    it("aborts only its own signal when middleware supplies a replacement", async () => {
+        const replacement = new AbortController();
+        const hermes = new HermesHandler({
+            ping: (_msg, ctx) => ctx.signal === replacement.signal,
+        });
+        let original;
+        hermes.use((_msg, ctx, next) => {
+            original = ctx.signal;
+            ctx.signal = replacement.signal;
+            return next();
+        });
+        await expect(hermes.dispatch({ type: "ping" })).resolves.toEqual({ ok: true, result: true });
+        expect(original.aborted).toBe(true);
+        expect(replacement.signal.aborted).toBe(false);
+    });
+
     it("keeps dispatch deterministic when AbortController construction throws", async () => {
         class BrokenAbortController {
             constructor() { throw new Error("controller failed"); }
@@ -1012,7 +1050,7 @@ describe("HermesHandler", () => {
         }
 
         await withAbortController(BrokenAbortController, async () => {
-            const hermes = new HermesHandler({ ping: () => "pong" });
+            const hermes = new HermesHandler({ ping: (_msg, ctx) => ctx.signal && "pong" });
             const response = await hermes.dispatch({ type: "ping", requestId: "abort-id" });
             expect(response).toEqual({ ok: true, result: "pong", requestId: "abort-id" });
             expect(Object.isFrozen(response)).toBe(true);

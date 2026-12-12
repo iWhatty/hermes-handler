@@ -549,8 +549,11 @@ export class HermesHandler {
             return freezeNormalized({ ok: false, error: "Invalid message: msg missing string 'type'" }, this._logger, reqId);
         }
 
-        // Cooperative cancellation: handlers MAY honor ctx.signal
-        const abortContext = createDispatchAbortContext();
+        // Most handlers never read ctx.signal. A first read after dispatch
+        // (for example, by work that outlived its timeout) must see it aborted.
+        /** @type {ReturnType<typeof createDispatchAbortContext> | undefined} */
+        let abortContext;
+        let finished = false;
 
         /** @type {{ sent: boolean, value: HermesResponse<any> | undefined }} */
         const reply = { sent: false, value: undefined };
@@ -564,7 +567,19 @@ export class HermesHandler {
             // tabId here. The four-argument listener path already captured it
             // before dispatch, including an intentional `undefined` value.
             tabId: arguments.length >= 4 ? tabId : readSenderTabId(sender),
-            signal: abortContext.signal,
+            get signal() {
+                if (!abortContext) {
+                    abortContext = createDispatchAbortContext();
+                    if (finished) abortContext.abort();
+                }
+                return abortContext.signal;
+            },
+            set signal(value) {
+                // Middleware can replace the exposed signal. Only the router's
+                // original controller belongs to this dispatch.
+                if (abortContext) abortContext.signal = value;
+                else abortContext = { signal: value, abort() {} };
+            },
             requestId: reqId,
             send: (/** @type {any} */payload) => {
                 if (reply.sent) {
@@ -621,7 +636,8 @@ export class HermesHandler {
             }
         } finally {
             // NOTE: Abort does not stop JS execution, but lets handlers cooperate.
-            abortContext.abort();
+            finished = true;
+            abortContext?.abort();
         }
 
         // Error envelopes can carry transfer metadata too when a handler

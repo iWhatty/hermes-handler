@@ -46,7 +46,7 @@ code in a client-only import, or server transfer code in the postMessage
 client adapter. Sizes are for comparison and may vary with tooling.
 
 Run `corepack pnpm run bench` to rebuild the package and measure direct
-dispatch, middleware, diagnostics, in-memory client round trips with 1 or 32
+dispatch with and without signal access, middleware, diagnostics, in-memory client round trips with 1 or 32
 requests in flight, and broadcasts to eight listeners on one client. Each
 median covers 11 batches after three warmups. The script divides elapsed
 time by completed requests or individual listener deliveries, so the

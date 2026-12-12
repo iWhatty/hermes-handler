@@ -39,6 +39,12 @@ function measureDispatch(name, router) {
 
 console.log(`Node ${process.version} · median of ${SAMPLES} batches of ${BATCH_SIZE} after ${WARMUPS} warmups`);
 await measureDispatch("dispatch/default-timeout", makeRouter());
+await measureDispatch("dispatch/with-signal", new HermesHandler({
+    add: (message, ctx) => {
+        ctx.signal.throwIfAborted();
+        return message.payload + 1;
+    },
+}, { logger: null }));
 await measureDispatch("dispatch/timeout-disabled", makeRouter({ timeoutMs: 0 }));
 await measureDispatch("dispatch/middleware", makeRouter().use(async (_msg, _ctx, next) => next()));
 await measureDispatch("dispatch/diagnostics", new HermesHandler({
