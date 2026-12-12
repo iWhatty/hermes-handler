@@ -95,7 +95,7 @@ export function createHermesClient(opts) {
         throw new TypeError("createHermesClient: `idGen` must be a function");
     }
 
-    /** @type {Map<string, { onWireResponse: (msg: any) => void, close: () => void }>} */
+    /** @type {Map<string, (response?: HermesClientResponse<any>) => void>} */
     const pending = new Map();
 
     /** @type {Map<string, Map<(payload: any, msg: any) => void, () => void>>} */
@@ -123,7 +123,7 @@ export function createHermesClient(opts) {
         try { requestId = msg.requestId; } catch { return; }
         if (typeof requestId === "string") {
             // An unmatched reply can arrive after a timeout or abort.
-            pending.get(requestId)?.onWireResponse(msg);
+            pending.get(requestId)?.(parseWireResponse(msg, { requestId }));
             return;
         }
 
@@ -241,28 +241,24 @@ export function createHermesClient(opts) {
             /** @type {ReturnType<typeof setTimeout>|null} */
             let timeoutHandle = null;
             /** @type {(() => void)|null} */
-            let signalHandler = null;
+            let detachSignal = null;
             let settled = false;
 
-            /** @param {HermesClientResponse<any>} response */
+            /** @param {HermesClientResponse<any>} [response] Omitted by close(). */
             const settle = (response) => {
                 if (settled) return;
                 settled = true;
                 pending.delete(requestId);
+                // Unsubscribing can synchronously abort a request during close().
+                const result = !closed && response ? response : closedResponse({ requestId, type });
                 if (timeoutHandle !== null) clearTimeout(timeoutHandle);
-                if (signal && signalHandler) {
-                    try { signal.removeEventListener("abort", signalHandler); }
-                    catch { /* cleanup failure must not prevent settlement */ }
-                }
-                resolve(response);
+                detachSignal?.();
+                resolve(result);
             };
 
             // Publish the entry before signal setup and send, which can both
             // call back synchronously.
-            pending.set(requestId, {
-                onWireResponse: (message) => settle(parseWireResponse(message, { requestId })),
-                close: () => settle(closedResponse({ requestId, type })),
-            });
+            pending.set(requestId, settle);
 
             if (effectiveTimeout > 0 && Number.isFinite(effectiveTimeout)) {
                 timeoutHandle = setTimeout(() => {
@@ -275,16 +271,20 @@ export function createHermesClient(opts) {
             }
 
             if (signal) {
+                const onAbort = () => settle({ ok: false, error: "Aborted", info: { aborted: true, requestId } });
                 try {
-                    if (signal.aborted) {
-                        settle({ ok: false, error: "Aborted", info: { aborted: true, requestId } });
-                        return;
-                    }
+                    if (signal.aborted) return onAbort();
                     if (settled) return; // Reading signal.aborted can close the client.
-                    signalHandler = () => {
-                        settle({ ok: false, error: "Aborted", info: { aborted: true, requestId } });
-                    };
-                    signal.addEventListener("abort", signalHandler, { once: true });
+                    try {
+                        signal.addEventListener("abort", onAbort, { once: true });
+                    } finally {
+                        // A custom signal may settle the request while attaching.
+                        detachSignal = () => {
+                            try { signal.removeEventListener("abort", onAbort); }
+                            catch { /* cleanup failure must not prevent settlement */ }
+                        };
+                        if (settled) detachSignal();
+                    }
                 } catch (err) {
                     settle({
                         ok: false,
@@ -297,6 +297,7 @@ export function createHermesClient(opts) {
             if (settled) return;
 
             const onSendFailure = (err) => {
+                if (settled) return;
                 const message = toErrorString(err);
                 settle({
                     ok: false,
@@ -382,7 +383,8 @@ export function createHermesClient(opts) {
             unsubscribe?.();
         } finally {
             broadcastHandlers.clear();
-            for (const entry of [...pending.values()]) entry.close();
+            // No new requests can enter pending once closed.
+            for (const settle of pending.values()) settle();
         }
     };
 

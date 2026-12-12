@@ -376,12 +376,13 @@ describe("createHermesClient", () => {
 
     it("keeps a correlated response when the async send rejects afterward", async () => {
         const subscribers = new Set();
+        const inspectReason = vi.fn(() => "late transport failure");
         const dispatch = createHermesClient({
             send: (msg) => {
                 for (const handler of subscribers) {
                     handler({ ok: true, result: "pong", requestId: msg.requestId });
                 }
-                return Promise.reject(new Error("late transport failure"));
+                return Promise.reject({ get message() { return inspectReason(); } });
             },
             subscribe: (handler) => {
                 subscribers.add(handler);
@@ -392,6 +393,7 @@ describe("createHermesClient", () => {
         });
 
         await expect(dispatch({ type: "ping" })).resolves.toEqual({ ok: true, result: "pong" });
+        expect(inspectReason).not.toHaveBeenCalled();
         dispatch.close();
     });
 
@@ -558,6 +560,26 @@ describe("createHermesClient", () => {
         dispatch.close();
     });
 
+    it("removes a listener when setup closes the client before registering it", async () => {
+        const send = vi.fn();
+        const dispatch = createHermesClient({ send, subscribe: () => () => {} });
+        const listeners = new Set();
+        const signal = {
+            aborted: false,
+            addEventListener(_type, handler) {
+                dispatch.close();
+                listeners.add(handler);
+            },
+            removeEventListener: (_type, handler) => listeners.delete(handler),
+        };
+
+        await expect(dispatch({ type: "ping", signal })).resolves.toMatchObject({
+            ok: false, info: { closed: true },
+        });
+        expect(listeners.size).toBe(0);
+        expect(send).not.toHaveBeenCalled();
+    });
+
     it("settles a response even when AbortSignal cleanup throws", async () => {
         let deliver = () => {};
         const signal = {
@@ -708,6 +730,22 @@ describe("createHermesClient", () => {
             info: { closed: true },
         });
         expect(broadcast).not.toHaveBeenCalled();
+    });
+
+    it("keeps the closed response when unsubscribing aborts pending requests", async () => {
+        const controller = new AbortController();
+        const dispatch = createHermesClient({
+            subscribe: () => () => controller.abort(),
+            send: () => {},
+            idGen: () => "closing",
+        });
+        const pending = dispatch({ type: "ping", signal: controller.signal });
+        dispatch.close();
+        await expect(pending).resolves.toEqual({
+            ok: false,
+            error: "Hermes client: client is closed",
+            info: { closed: true, requestId: "closing", type: "ping" },
+        });
     });
 
     it("settles pending requests even when transport teardown throws", async () => {
