@@ -46,6 +46,7 @@
  */
 
 import { defineTransport } from "./_base.js";
+import { toErrorString } from "../internal/errors.js";
 import { getTransferList, setTransferList } from "../internal/transfer.js";
 
 /**
@@ -245,6 +246,29 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
         postMessageToEndpoint(endpoint, enveloped, targetOrigin, transfer, isWindow);
     };
 
+    /**
+     * Post a correlated reply without allowing endpoint failures to escape a
+     * dispatch promise. A plain error has no response transfer and is useful
+     * when the original envelope failed structured cloning or transfer.
+     * @param {any} envelope
+     * @param {Transferable[]} transfer
+     * @param {any} requestId
+     */
+    const postReply = (envelope, transfer, requestId) => {
+        try {
+            reply(envelope, transfer);
+        } catch (replyError) {
+            if (requestId === undefined) return;
+            try {
+                reply({
+                    ok: false,
+                    error: "servePostMessage: reply failed",
+                    requestId,
+                }, []);
+            } catch { /* a disconnected endpoint cannot receive the fallback */ }
+        }
+    };
+
     /** @param {any} event */
     const listener = (event) => {
         const data = event.data;
@@ -263,9 +287,9 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
             dispatchPromise = Promise.resolve(hermes.dispatch(msg, { endpoint, event }));
         } catch (err) {
             if (msg.requestId !== undefined) {
-                reply({
+                postReply({
                     ok: false,
-                    error: `servePostMessage: dispatch threw (${err instanceof Error ? err.message : String(err)})`,
+                    error: "servePostMessage: dispatch threw (" + toErrorString(err) + ")",
                     requestId: msg.requestId,
                 }, []);
             }
@@ -281,22 +305,34 @@ export function servePostMessage(hermes, endpoint, opts = {}) {
 
         dispatchPromise.then((envelope) => {
             let correlated = envelope;
-            if (
-                envelope &&
-                typeof envelope === "object" &&
-                !("requestId" in envelope)
-            ) {
-                const transfer = getTransferList(envelope);
-                correlated = { ...envelope, requestId: msg.requestId };
-                setTransferList(correlated, transfer);
+            let transfer = [];
+            try {
+                if (
+                    envelope &&
+                    typeof envelope === "object" &&
+                    !("requestId" in envelope)
+                ) {
+                    transfer = getTransferList(envelope);
+                    correlated = { ...envelope, requestId: msg.requestId };
+                    setTransferList(correlated, transfer);
+                } else {
+                    transfer = getTransferList(correlated);
+                }
+            } catch {
+                correlated = {
+                    ok: false,
+                    error: "servePostMessage: reply failed",
+                    requestId: msg.requestId,
+                };
+                transfer = [];
             }
-            reply(correlated, getTransferList(correlated));
+            postReply(correlated, transfer, msg.requestId);
         }, (err) => {
             // Defensive: HermesHandler.dispatch resolves error envelopes
             // rather than rejecting, but a dispatch-shaped stand-in might not.
-            reply({
+            postReply({
                 ok: false,
-                error: `servePostMessage: dispatch rejected (${err instanceof Error ? err.message : String(err)})`,
+                error: "servePostMessage: dispatch rejected (" + toErrorString(err) + ")",
                 requestId: msg.requestId,
             }, []);
         });

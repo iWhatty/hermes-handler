@@ -3,6 +3,7 @@ import { MessageChannel } from "node:worker_threads";
 import { postMessageTransport, servePostMessage } from "../../src/transports/postmessage.js";
 import { createHermesClient } from "../../src/client.js";
 import { HermesHandler } from "../../src/HermesHandler.js";
+import { setTransferList } from "../../src/internal/transfer.js";
 
 // Minimal MessagePort-like fake — exercises the transport without a real
 // browser environment.
@@ -210,6 +211,108 @@ describe("postMessageTransport", () => {
 });
 
 describe("servePostMessage", () => {
+    it("falls back to one plain correlated error when a transferred reply cannot post", async () => {
+        const port = makeFakePort();
+        const peer = makeFakePort();
+        peer.connect(port);
+        const posted = [];
+        vi.spyOn(port, "postMessage").mockImplementation((message, transfer) => {
+            if (transfer?.length) throw new Error("cannot transfer reply");
+            posted.push({ message, transfer });
+        });
+        const hermes = new HermesHandler({
+            ping: (_message, context) => {
+                const buffer = new ArrayBuffer(8);
+                context.transfer(buffer);
+                return { ok: true, result: "done" };
+            },
+        }, { logger: null });
+        const stop = servePostMessage(hermes, port);
+        try {
+            peer.postMessage({ type: "ping", requestId: "reply-fallback" });
+            await vi.waitFor(() => expect(posted).toHaveLength(1));
+            expect(posted[0]).toEqual({
+                message: {
+                    ok: false,
+                    error: "servePostMessage: reply failed",
+                    requestId: "reply-fallback",
+                },
+                transfer: undefined,
+            });
+        } finally {
+            stop();
+        }
+    });
+
+    it("consumes reply failures when a disconnected endpoint rejects both attempts", async () => {
+        const port = makeFakePort();
+        const peer = makeFakePort();
+        peer.connect(port);
+        const postMessage = vi.spyOn(port, "postMessage").mockImplementation(() => {
+            throw new Error("endpoint disconnected");
+        });
+        const stop = servePostMessage({ dispatch: () => Promise.resolve({ ok: true, result: "done" }) }, port);
+        try {
+            expect(() => peer.postMessage({ type: "ping", requestId: "disconnected" })).not.toThrow();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(postMessage).toHaveBeenCalledTimes(2);
+        } finally {
+            stop();
+        }
+    });
+
+    it("turns a throwing response accessor into a plain correlated error", async () => {
+        const port = makeFakePort();
+        const peer = makeFakePort();
+        peer.connect(port);
+        const reply = vi.spyOn(port, "postMessage");
+        const envelope = new Proxy({ ok: true, result: "done" }, {
+            get(target, key) {
+                if (key === "result") throw new Error("result getter failed");
+                return target[key];
+            },
+        });
+        setTransferList(envelope, [new ArrayBuffer(8)]);
+        const stop = servePostMessage({ dispatch: () => Promise.resolve(envelope) }, port);
+        try {
+            peer.postMessage({ type: "ping", requestId: "accessor-failure" });
+            await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
+            expect(reply).toHaveBeenCalledWith({
+                ok: false,
+                error: "servePostMessage: reply failed",
+                requestId: "accessor-failure",
+            });
+        } finally {
+            stop();
+        }
+    });
+
+    it.each(["throws synchronously", "rejects asynchronously"])("normalizes unprintable dispatch errors when it %s", async (mode) => {
+        const hostile = new Proxy({}, {
+            get: () => { throw new Error("message getter failed"); },
+            has: () => { throw new Error("message lookup failed"); },
+        });
+        const port = makeFakePort();
+        const peer = makeFakePort();
+        peer.connect(port);
+        const reply = vi.spyOn(port, "postMessage");
+        const dispatch = mode === "throws synchronously"
+            ? () => { throw hostile; }
+            : () => Promise.reject(hostile);
+        const stop = servePostMessage({ dispatch }, port);
+        try {
+            peer.postMessage({ type: "ping", requestId: "unprintable" });
+            await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
+            expect(reply).toHaveBeenCalledWith({
+                ok: false,
+                error: "servePostMessage: dispatch " + (mode === "throws synchronously" ? "threw" : "rejected") + " (Unknown error)",
+                requestId: "unprintable",
+            });
+        } finally {
+            stop();
+        }
+    });
+
     it.each([null, undefined, false, 42, "noise", {}, { requestId: "request-1" }, { type: 42, requestId: "request-1" }])(
         "ignores wire data without a string type: %j", (data) => {
             const port = makeFakePort();
