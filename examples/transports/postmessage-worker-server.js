@@ -15,5 +15,4 @@ const hermes = new HermesHandler({
 // A dedicated Worker can rely on termination to release this listener. Keep
 // the returned unsubscribe function if this global will serve another router
 // before it terminates.
-const unsubscribe = servePostMessage(hermes, self);
-void unsubscribe;
+servePostMessage(hermes, self);

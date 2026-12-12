@@ -22,8 +22,8 @@ try {
     timeoutMs: 2_000,
   });
 
-  if (!response.ok) console.error(response.error, response.info);
-  else console.log(`received ${response.result.bytes.byteLength} bytes`);
+  if (!response.ok) throw new Error(response.error);
+  console.log(`received ${response.result.bytes.byteLength} bytes`);
 } finally {
   // close() releases Hermes subscriptions; terminating the Worker releases
   // the worker global and the servePostMessage listener it owns.

@@ -392,6 +392,13 @@ Mechanics:
 `filter`, plus fire-and-forget semantics for messages without a
 `requestId`. It returns an unsubscribe function.
 
+For requests initiated inside a dedicated Web Worker, use
+`postMessageTransport(self)` there and `servePostMessage(hermes, worker)` on
+the page. When the page owns the client, call `dispatch.close()` before
+`worker.terminate()` to settle pending requests even with timeouts disabled.
+See the [browser Worker example](examples/transports/README.md#run-the-browser-worker-example)
+and [Node worker setup](docs/TRANSPORTS.md#node-worker-threads).
+
 ### Timeouts
 
 Handlers can be time-limited:
@@ -412,7 +419,10 @@ Pick a timeout longer than the longest legitimate handler. If any handler awaits
 
 ### Cooperative cancellation
 
-Each handler receives an `AbortSignal`:
+Handlers and middleware share one `ctx.signal` per dispatch when
+`AbortController` is available. Hermes creates it on first access and aborts
+it when dispatch finishes, including after a timeout. A handler that first
+reads the signal after dispatch has finished sees `aborted === true`.
 
 ```js
 async function longTask(msg, ctx) {
@@ -421,12 +431,10 @@ async function longTask(msg, ctx) {
   }
 
   ctx.signal?.addEventListener("abort", () => {
-    console.log("Cancelled externally");
+    console.log("Dispatch finished");
   });
 }
 ```
-
-hermes-handler aborts the signal once a request lifecycle completes.
 
 ### Logging
 

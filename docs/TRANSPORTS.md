@@ -30,14 +30,11 @@ const dispatch = createHermesClient(postMessageTransport(worker));
 servePostMessage(hermes, self);
 ```
 
-The main module owns `dispatch` and the `Worker`, so it closes both. The Worker
-side owns the `servePostMessage` listener; termination releases it with the
-Worker global. If the Worker remains alive and changes routers, retain the
-unsubscribe function returned by `servePostMessage()` and call it before
-installing the replacement. In a browser, package imports and the module
-Worker URL need a bundler or dev server; a raw `file:` page cannot resolve the
-bare `hermes-handler/*` specifiers. See the [Worker example troubleshooting
-notes](../examples/transports/README.md#worker-troubleshooting).
+For requests that start in the Worker, swap the roles. Use
+`createHermesClient(postMessageTransport(self))` inside the Worker and
+`servePostMessage(hermes, worker)` on the page. When both sides initiate
+requests, use separate message discriminators or ports for each direction.
+See the [Worker example and troubleshooting notes](../examples/transports/README.md#run-the-browser-worker-example).
 
 Transfer lists move supported objects instead of cloning them:
 
@@ -50,12 +47,9 @@ const response = await dispatch({
 });
 ```
 
-After a successful transferring send, the sender must treat transferred buffers as detached. Router handlers can call `ctx.transfer(value)` to transfer response objects back.
-
-Transfer ownership is one-way per send. Do not inspect or include the original
-buffer in another message after dispatching it; use the returned buffer when a
-handler transfers it back, or allocate a new buffer. Put cleanup in `finally`
-when a Worker or port must be released even after a timeout or failed clone.
+A successful send detaches the original buffer. The handler can call
+`ctx.transfer(bytes)` and return the buffer in its result. Use that returned
+buffer for further work, or make a copy before sending if you need the input.
 
 If cloning or transferring a reply throws, `servePostMessage` tries once to
 send a plain error with the original request ID and no transfer list. It
@@ -124,15 +118,44 @@ Keep the unsubscribe function returned by `servePostMessage()` or a raw transpor
 
 See [`examples/transports`](../examples/transports/) for focused integrations.
 
-### Worker troubleshooting
+## Node worker threads
 
-- A timeout usually means the Worker module failed before installing its
-  listener. Check the Worker console for an import, URL, MIME-type or
-  cross-origin error, then verify that `postMessageTransport()` received the
-  `Worker` object rather than the URL used to construct it.
-- A `DataCloneError` means a request or response contains a non-cloneable value,
-  or a transferable was reused after ownership moved. Narrow the payload and
-  transfer only its transferable buffers.
-- `dispatch.close()` stops Hermes dispatching but does not terminate the Worker,
-  close a `MessagePort`, or close a `BroadcastChannel`. The resource owner must
-  perform that second teardown step.
+Node's `Worker` uses EventEmitter. Pass a `MessagePort` from
+`node:worker_threads` to the worker so both endpoints support
+`addEventListener`. The adapter starts each port when it subscribes.
+
+```js
+// main.mjs
+import { MessageChannel, Worker } from "node:worker_threads";
+import { createHermesClient } from "hermes-handler/client";
+import { postMessageTransport } from "hermes-handler/transports/postmessage";
+
+const { port1, port2 } = new MessageChannel();
+const worker = new Worker(new URL("./worker.mjs", import.meta.url), {
+  workerData: port2,
+  transferList: [port2],
+});
+const dispatch = createHermesClient(postMessageTransport(port1));
+worker.once("error", (error) => console.error(error));
+worker.once("exit", () => dispatch.close());
+try {
+  console.log(await dispatch({ type: "ping" }));
+} finally {
+  dispatch.close();
+  port1.close();
+  await worker.terminate();
+}
+```
+
+```js
+// worker.mjs
+import { workerData } from "node:worker_threads";
+import { HermesHandler } from "hermes-handler";
+import { servePostMessage } from "hermes-handler/transports/postmessage";
+
+servePostMessage(new HermesHandler({ ping: () => "pong" }), workerData);
+```
+
+Run `node main.mjs` to see `{ ok: true, result: 'pong' }`. The
+[worker check](../scripts/check-worker.mjs) also demonstrates transferring
+an ArrayBuffer and settling an unanswered request when the worker exits.
