@@ -1,123 +1,57 @@
-import { gzipSync } from "node:zlib";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const packageJson = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-const publicEntries = Object.fromEntries(Object.entries(packageJson.exports).map(([key, value]) => {
-    const name = "hermes-handler" + (key === "." ? "" : key.slice(1));
-    return [name, resolve(root, value.import)];
-}));
+const root = fileURLToPath(new URL("../", import.meta.url));
 
-if (!existsSync(resolve(root, "dist", "index.js"))) {
-    throw new Error("dist is missing. Run corepack pnpm run build first.");
-}
-
-const publicEntryPlugin = {
-    name: "hermes-handler-built-public-exports",
-    setup(buildApi) {
-        buildApi.onResolve({ filter: /^hermes-handler(?:\/|$)/ }, (args) => {
-            const path = publicEntries[args.path];
-            if (!path) throw new Error("Unknown public entry: " + args.path);
-            return { path };
-        });
-    },
-};
-
-/**
- * @param {string} name
- * @param {string} source
- */
-async function bundle(name, source) {
+async function measure(specifier, names) {
+    // Let esbuild resolve the actual package exports, just as a consumer does.
     const result = await build({
         absWorkingDir: root,
-        stdin: { contents: source, resolveDir: root, sourcefile: name + ".mjs" },
+        stdin: { contents: `export { ${names} } from "${specifier}"`, resolveDir: root },
         bundle: true,
-        format: "iife",
-        minify: true,
         platform: "browser",
-        target: "es2020",
+        target: "es2022",
+        format: "esm",
+        minify: true,
         treeShaking: true,
-        write: false,
         metafile: true,
-        plugins: [publicEntryPlugin],
-        logLevel: "silent",
+        write: false,
     });
-    const output = result.outputFiles[0].contents;
-    const inputs = Object.keys(result.metafile.inputs).map((file) =>
-        relative(root, file).replaceAll("\\", "/"));
-    return {
-        name,
-        minifiedBytes: output.length,
-        gzipBytes: gzipSync(output, { level: 9 }).length,
-        inputs,
-        bytesInOutput: Object.fromEntries(
-            Object.entries(result.metafile.outputs)
-                .flatMap(([, metadata]) => Object.entries(metadata.inputs))
-                .map(([file, metadata]) => [relative(root, file).replaceAll("\\", "/"), metadata.bytesInOutput]),
-        ),
-    };
+    const code = result.outputFiles[0].contents;
+    const label = `${specifier} (${names})`;
+    console.log(`${label}: ${code.length} B minified, ${gzipSync(code, { level: 9 }).length} B gzip`);
+
+    // The root module imports the router. Only bytes retained in the emitted
+    // bundle count, not every source file that esbuild visited.
+    const [output] = Object.values(result.metafile.outputs);
+    const emitted = new Set(Object.entries(output.inputs)
+        .filter(([, input]) => input.bytesInOutput > 0)
+        .map(([file]) => file.replaceAll("\\", "/")));
+    for (const file of emitted) {
+        assert(!/^dist\/(HermesHandler\.js|guard\.js|internal\/envelope\.js)$/.test(file),
+            `${label} unexpectedly included ${file}`);
+    }
+    return emitted;
 }
 
-const bundles = [];
-bundles.push(await bundle(
-    "client-subpath",
-    'import { createHermesClient } from "hermes-handler/client"; globalThis.__entry = createHermesClient;',
-));
-bundles.push(await bundle(
-    "client-root",
-    'import { createHermesClient } from "hermes-handler"; globalThis.__entry = createHermesClient;',
-));
-bundles.push(await bundle(
-    "postmessage-client",
-    'import { postMessageTransport } from "hermes-handler/transports/postmessage"; globalThis.__entry = postMessageTransport;',
-));
-bundles.push(await bundle(
-    "postmessage-both",
-    'import { postMessageTransport, servePostMessage } from "hermes-handler/transports/postmessage"; globalThis.__entry = [postMessageTransport, servePostMessage];',
-));
-
-const hasEmittedInput = (bundleResult, suffix) =>
-    Object.entries(bundleResult.bytesInOutput)
-        .some(([file, bytes]) => bytes > 0 && file.endsWith(suffix));
-const assert = (condition, message) => {
-    if (!condition) throw new Error(message);
-};
-
-for (const bundleResult of bundles.filter(({ name }) => name === "client-subpath" || name === "client-root")) {
-    assert(!hasEmittedInput(bundleResult, "dist/HermesHandler.js"), bundleResult.name + " emitted the router");
-    assert(!hasEmittedInput(bundleResult, "dist/guard.js"), bundleResult.name + " emitted the guard");
-    assert(!hasEmittedInput(bundleResult, "dist/transports/"), bundleResult.name + " emitted a transport");
+for (const specifier of ["hermes-handler/client", "hermes-handler"]) {
+    const files = await measure(specifier, "createHermesClient");
+    assert(files.has("dist/client.js"), `${specifier} did not bundle the built client`);
+    for (const file of files) {
+        assert(!file.startsWith("dist/transports/"), `${specifier} pulled in ${file}`);
+    }
 }
 
-const postmessage = bundles.find((bundleResult) => bundleResult.name === "postmessage-client");
-assert(!hasEmittedInput(postmessage, "dist/HermesHandler.js"), "postMessage client emitted the router");
-assert(!hasEmittedInput(postmessage, "dist/guard.js"), "postMessage client emitted the guard");
-assert(!hasEmittedInput(postmessage, "dist/transports/chrome-runtime.js"), "postMessage client emitted Chrome transport");
-assert(!hasEmittedInput(postmessage, "dist/transports/broadcast-channel.js"), "postMessage client emitted BroadcastChannel transport");
-
-const postmessageBoth = bundles.find((bundleResult) => bundleResult.name === "postmessage-both");
-assert(
-    postmessage.gzipBytes < postmessageBoth.gzipBytes,
-    "postMessage-only import did not tree-shake the unused server export",
-);
-
-console.log(JSON.stringify({
-    packageVersion: packageJson.version,
-    bundles: bundles.map(({ name, minifiedBytes, gzipBytes, inputs, bytesInOutput }) => ({
-        name,
-        minifiedBytes,
-        gzipBytes,
-        inputs,
-        emittedInputs: Object.entries(bytesInOutput)
-            .filter(([, bytes]) => bytes > 0)
-            .map(([file]) => file),
-    })),
-    treeShaking: {
-        clientExcludesRouterGuardTransports: true,
-        postmessageExcludesUnusedTransports: true,
-        postmessageClientSmallerThanClientAndServerBundle: true,
-    },
-}, null, 2));
+const port = "hermes-handler/transports/postmessage";
+const client = await measure(port, "postMessageTransport");
+const both = await measure(port, "postMessageTransport, servePostMessage");
+for (const files of [client, both]) {
+    assert(files.has("dist/transports/postmessage.js"));
+    assert(!files.has("dist/transports/chrome-runtime.js"));
+    assert(!files.has("dist/transports/broadcast-channel.js"));
+}
+// Only the server reads the response transfer registry.
+assert(both.has("dist/internal/transfer.js"), "server transfer registry missing");
+assert(!client.has("dist/internal/transfer.js"), "client retained server transfer code");

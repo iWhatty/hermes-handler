@@ -35,6 +35,12 @@ corepack pnpm pack --dry-run
 
 ## Performance checks
 
+Run `corepack pnpm run check:bundles` to build browser ESM bundles through
+the public package exports. It reports minified and gzipped sizes. The
+same check runs in `verify` and fails if esbuild retains router or transport
+code in a client-only import, or server transfer code in the postMessage
+client adapter. Sizes are for comparison and may vary with tooling.
+
 Run `corepack pnpm run bench` to rebuild the package and measure direct
 dispatch, middleware, diagnostics, in-memory client round trips with 1 or 32
 requests in flight, and broadcasts to eight listeners on one client. Each
