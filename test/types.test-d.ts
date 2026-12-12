@@ -104,6 +104,9 @@ const strictHandlers = {
     optionalPayload: (msg: { payload?: { filter: string } }): number => msg.payload?.filter.length ?? 0,
     requiredPayload: (msg: { payload: { id: string } }): boolean => msg.payload.id.length > 0,
     envelope: (): { ok: true; result: { count: number } } => ({ ok: true, result: { count: 1 } }),
+    shorthand: () => ({ ok: true, count: 1, info: { source: "cache" }, requestId: "x" }),
+    configured: { handler: async (): Promise<HermesResponse<number>> => ({ ok: true, result: 3 }) },
+    failed: () => ({ ok: false as const, error: "missing" }),
 };
 type AppStrictRoutes = DeriveStrictRoutes<typeof strictHandlers>;
 type _NormalizedEnvelopeResult = HermesNormalizedResultOf<typeof strictHandlers.envelope>;
@@ -155,6 +158,18 @@ async function checkStrictClient() {
         const _count: number = envelope.result!.count;
         void _count;
     }
+    const shorthand = await strictClient({ type: "shorthand" });
+    if (shorthand.ok && shorthand.result) {
+        const count: number = shorthand.result.count;
+        void count;
+        // @ts-expect-error diagnostics remain outside the shorthand result
+        void shorthand.result.info;
+    }
+    const configured: HermesResponse<number> = await strictClient({ type: "configured" });
+    void configured;
+    // @ts-expect-error an error-only handler has no success result
+    const impossible: HermesNormalizedResultOf<typeof strictHandlers.failed> = "missing";
+    void impossible;
     // @ts-expect-error requiredPayload rejects the wrong payload shape
     await strictClient({ type: "requiredPayload", payload: { filter: "open" } });
 }

@@ -114,6 +114,18 @@ request before dispatch.
 These checks apply at compile time. Validate messages from other contexts
 before relying on their contents at runtime.
 
+### Infer the client result
+
+`StrictRoutes` follows response normalization. A handler returning
+`{ ok: true, result: { count: 3 } }` and one returning the shorthand
+`{ ok: true, count: 3 }` both expose `reply.result?.count` after you check
+`reply.ok`. A plain return value already represents the result. An error
+branch contributes no success result.
+
+Use `HermesNormalizedResultOf<typeof handler>` to extract that value type
+from one handler. The existing `HermesResponseOf` and `Routes` types keep
+the handler's original return shape after awaiting it.
+
 ## Custom guard refusals
 
 `guard.check()` returns `null` when it accepts a message. A refusal can come

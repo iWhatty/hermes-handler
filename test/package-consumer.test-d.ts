@@ -111,7 +111,7 @@ const handlers = {
     ping: (_msg: {}) => "pong" as const,
     search: (msg?: { payload?: { query: string } }) => msg?.payload?.query,
     save: { handler: async (msg: { payload: { id: string } }) => msg.payload.id },
-    envelope: () => ({ ok: true as const, result: { count: 1 } }),
+    envelope: async () => ({ ok: true, result: { count: 1 } }),
 };
 type SubpathStrictRoutes = StrictRoutes<typeof handlers>;
 const subpathStrict = createHermesClient<SubpathStrictRoutes, "strict">(transport);
@@ -150,6 +150,8 @@ async function checkStrictConsumer() {
     if (envelope.ok) {
         const count: number = envelope.result!.count;
         void count;
+        // @ts-expect-error the strict client unwraps the handler envelope once
+        void envelope.result!.result;
     }
 
     await consumerStrict({ type: "ping" });

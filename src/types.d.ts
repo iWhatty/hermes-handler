@@ -115,9 +115,14 @@ export type HermesResponseOf<E> =
             ? Awaited<R>
             : never;
 
+// Only extra string keys become a result on shorthand success envelopes.
+type ShorthandKeys<T> = Exclude<keyof T & string, "ok" | "error" | "info" | "requestId">;
+
 type HermesNormalizedResult<T> =
-    T extends HermesOk<infer R> ? R
-        : T extends HermesErr ? never
+    T extends { ok: false } ? never
+        : T extends { ok: boolean }
+            ? "result" extends keyof T ? Required<T>["result"]
+                : ShorthandKeys<T> extends never ? never : Pick<T, ShorthandKeys<T>>
             : T;
 
 /** Extract the caller-facing result from a handler's normalized return. */
