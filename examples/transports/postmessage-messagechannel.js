@@ -6,18 +6,11 @@ import {
 } from "hermes-handler/transports/postmessage";
 
 const { port1: serverPort, port2: clientPort } = new MessageChannel();
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let remoteRuns = 0;
-let remoteFinished;
-const finished = new Promise((resolve) => { remoteFinished = resolve; });
 const hermes = new HermesHandler({
   ping: () => "pong",
-  slow: async () => {
-    remoteRuns += 1;
-    await wait(25);
-    remoteFinished();
-    return "remote work finished";
-  },
+  increment: () => ++remoteRuns,
+  count: () => remoteRuns,
 });
 const stop = servePostMessage(hermes, serverPort);
 const dispatch = createHermesClient({
@@ -30,15 +23,15 @@ try {
   if (!ping.ok || ping.result !== "pong") throw new Error("ping failed");
 
   const controller = new AbortController();
-  const pending = dispatch({ type: "slow", signal: controller.signal });
-  setTimeout(() => controller.abort(), 0);
+  const pending = dispatch({ type: "increment", signal: controller.signal });
+  controller.abort(); // The request has already been posted to the other port.
   const localAbort = await pending;
   if (localAbort.ok || localAbort.error !== "Aborted") throw new Error("abort failed");
 
-  // Abort stops this client waiting. It does not cancel the handler already
-  // running on the other port. A real app needs its own cancel message.
-  await finished;
-  if (remoteRuns !== 1) throw new Error("remote work did not finish once");
+  // The port delivers messages in order. Ask the server what happened to the
+  // previous request even though the client stopped waiting for its reply.
+  const count = await dispatch({ type: "count" });
+  if (!count.ok || count.result !== 1) throw new Error("expected one increment");
 
   dispatch.close();
   const afterClose = await dispatch({ type: "ping" });
@@ -47,7 +40,7 @@ try {
   console.log("MessageChannel example passed");
   console.log("ping result:", ping.result);
   console.log("local abort:", localAbort.error);
-  console.log("remote work completed:", remoteRuns);
+  console.log("remote work completed:", count.result);
   console.log("closed dispatch:", afterClose.error);
 } finally {
   dispatch.close();

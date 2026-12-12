@@ -318,6 +318,9 @@ dispatch.close();
 
 `createHermesClient` defaults to a 5000 ms timeout. `defaultTimeoutMs` sets the client default; each dispatch can override it with `timeoutMs`. Non-positive or non-finite values disable the client timeout. A timeout or `AbortSignal` settles the local request; it does not cancel the remote handler. The client has no logger option.
 
+Try the [MessageChannel sample](examples/transports/README.md#run-the-messagechannel-sample)
+to see how a server can finish work after the caller aborts.
+
 `idGen` must return a non-empty string unique among pending requests. Throws, empty IDs, and duplicate pending IDs resolve with error envelopes without sending. `close()` unsubscribes once, settles pending requests with a closed-client error, and prevents future sends and broadcasts.
 
 Use `const unsubscribe = dispatch.on("notice", handler)` for broadcasts. Each
