@@ -11,7 +11,9 @@ Thanks for helping improve HermesHandler. The project is a small public npm pack
 
 ## Development setup
 
-HermesHandler requires Node.js 18 or newer and uses the pnpm version pinned in `package.json` through Corepack.
+Use Node.js 24 for development and the pnpm version pinned in `package.json`
+through Corepack. ESLint 10 requires Node.js `^20.19.0 || ^22.13.0 || >=24`.
+The published package still supports Node.js 18 and newer.
 
 ```sh
 corepack pnpm install --frozen-lockfile
@@ -62,7 +64,15 @@ Keep pull requests focused and explain:
 3. the tests that prove the behavior; and
 4. any follow-up deliberately left out of scope.
 
-All CI jobs should pass on the supported Windows/Linux and Node.js matrix before merge.
+GitHub Actions is disabled. Include the local `verify` result, operating
+system and Node.js version in the pull request. To check the runtime baseline,
+build with the development toolchain, then run both export checks on Node.js
+18 against the same `dist/` directory.
+
+```sh
+node scripts/check-package-exports.mjs
+node scripts/check-public-exports.mjs
+```
 
 ## Reporting security issues
 

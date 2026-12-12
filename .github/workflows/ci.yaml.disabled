@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: [18.x, 24.x]
+        node: [22.x, 24.x]
 
     steps:
       - name: Check out repository
@@ -39,26 +39,17 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Test package contract
-        run: pnpm test
+      - name: Verify the package
+        run: pnpm run verify
 
-      - name: Check public runtime exports
-        run: node scripts/check-public-exports.mjs
+      - name: Set up the minimum runtime for the built package
+        if: matrix.node == '24.x'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18.x
 
-      - name: Check public TypeScript consumers
-        run: pnpm exec tsc -p tsconfig.test-package.json
-
-      - name: Check example syntax
-        run: node scripts/check-examples.mjs
-
-      - name: Check TypeScript example
-        run: pnpm exec tsc -p examples/typescript/tsconfig.json
-
-      - name: Check documentation links
-        run: node scripts/check-doc-links.mjs
-
-      - name: Lint
-        run: pnpm run lint
-
-      - name: Inspect package contents
-        run: pnpm pack --dry-run
+      - name: Check the built entry points on Node.js 18
+        if: matrix.node == '24.x'
+        run: |
+          node scripts/check-package-exports.mjs
+          node scripts/check-public-exports.mjs

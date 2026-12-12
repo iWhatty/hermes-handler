@@ -6,7 +6,7 @@ For exact sandbox, patching, RTK, PowerShell, and subagent failures observed in 
 
 ## Package Manager
 
-- Use pnpm through Corepack: `corepack pnpm <command>`.
+- Use Node.js 24 for development and run pnpm through Corepack with `corepack pnpm <command>`.
 - Do not assume bare `pnpm` is on `PATH`; in this workspace it may not be.
 - The package manager is pinned in `package.json` with `packageManager`.
 - Keep `pnpm-lock.yaml` as the source lockfile.
@@ -15,7 +15,8 @@ For exact sandbox, patching, RTK, PowerShell, and subagent failures observed in 
 Common commands:
 
 ```powershell
-corepack pnpm install
+corepack pnpm install --frozen-lockfile
+corepack pnpm run verify
 corepack pnpm test
 corepack pnpm run lint
 corepack pnpm run build
