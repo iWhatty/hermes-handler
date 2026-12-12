@@ -2,15 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import { HermesHandler } from "../src/HermesHandler.js";
 import { getTransferList } from "../src/internal/transfer.js";
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe("HermesHandler middleware", () => {
     it("keeps middleware context and replies isolated across concurrent dispatches", async () => {
         const order = [];
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
         const hermes = new HermesHandler({
             wait: async (msg, ctx) => {
-                await wait(msg.payload.delay);
-                return { requestId: ctx.requestId, value: msg.payload.value };
+                if (msg.payload === "slow") await gate;
+                return { requestId: ctx.requestId, value: msg.payload };
             },
         });
 
@@ -21,10 +21,10 @@ describe("HermesHandler middleware", () => {
             return response;
         });
 
-        const [slow, fast] = await Promise.all([
-            hermes.dispatch({ type: "wait", requestId: "slow", payload: { delay: 20, value: "slow" } }),
-            hermes.dispatch({ type: "wait", requestId: "fast", payload: { delay: 1, value: "fast" } }),
-        ]);
+        const pending = hermes.dispatch({ type: "wait", requestId: "slow", payload: "slow" });
+        const fast = await hermes.dispatch({ type: "wait", requestId: "fast", payload: "fast" });
+        release();
+        const slow = await pending;
 
         expect(slow).toEqual({ ok: true, result: { requestId: "slow", value: "slow" }, requestId: "slow" });
         expect(fast).toEqual({ ok: true, result: { requestId: "fast", value: "fast" }, requestId: "fast" });
@@ -54,7 +54,7 @@ describe("HermesHandler middleware", () => {
         const response = await hermes.dispatch({ type: "ping" });
 
         expect(response).toEqual({ ok: true, result: "middleware" });
-        expect(getTransferList(response)).toEqual([bytes]);
+        expect(getTransferList(response)[0]).toBe(bytes);
         expect(handler).not.toHaveBeenCalled();
     });
 
