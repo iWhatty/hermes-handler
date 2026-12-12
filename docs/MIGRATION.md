@@ -1,69 +1,82 @@
-# Migration guide
+# Upgrading from 1.3.1
 
-This guide covers the changes in the current Unreleased build after
-`hermes-handler` 1.3.1. The default client and existing route types remain
-backward compatible.
+These changes are unreleased. If you use Chrome messaging
+or change subscriptions while handling an event, review those sections
+before upgrading. The stricter TypeScript checks are optional.
 
-## Chrome tab targeting
+## Choose the Chrome destination
 
-When `chromeRuntimeTransport({ tabId })` receives a tab ID, including `0`, it
-now requires `chrome.tabs.sendMessage`. It no longer falls back to
-`chrome.runtime.sendMessage`, because that can deliver a request to the wrong
-context. If the tabs API is unavailable, the request resolves with a correlated
-error response.
-
-Choose the transport target explicitly:
+A client with a `tabId` uses `tabs.sendMessage`, including when the ID is
+`0`. If the tabs API is missing, the request fails with `ok: false` and
+the original `info.requestId`. Earlier builds could deliver it to a runtime
+listener instead.
 
 ```js
-// Deliver to this tab. The extension needs the tabs API in this context.
-const tabClient = createHermesClient(
-  chromeRuntimeTransport({ tabId: tab.id }),
-);
+import { createHermesClient } from "hermes-handler/client";
+import { chromeRuntimeTransport } from "hermes-handler/transports/chrome-runtime";
 
-// Deliver through the extension runtime instead.
+// Use this in an extension context with access to tabs.sendMessage.
+const forTab = (tabId) => createHermesClient(chromeRuntimeTransport({ tabId }));
+
+// Omit tabId when the runtime is the intended destination.
 const runtimeClient = createHermesClient(chromeRuntimeTransport());
 ```
 
-Treat a failed tab-targeted request as a delivery error and surface it or retry
-after the target tab is ready. A `tabId` of `0` is a valid target.
+If you wrote a custom responder, echo the incoming `requestId` in each
+reply. `hermes.getListener()` already does this by default. A missing or
+mismatched ID now fails the originating call. Direct replies to sends
+without a request ID are ignored. Send broadcasts separately so listeners
+receive them through `runtime.onMessage`.
 
-## Subscriber and client lifecycle
+## Handle failed transfers
 
-Broadcast subscriptions are snapshotted for each delivery. A subscription
-removed before its turn is skipped, and a subscription added again starts with
-the next broadcast. Calling `close()` stops the remaining delivery, removes the
-client's transport subscription, clears broadcast handlers, settles pending
-requests, and prevents future sends. It is terminal.
+When a response cannot be cloned or transferred, `servePostMessage` makes
+one attempt to return an error without the original result or transfer
+list. The handler may already have completed. Check for side effects before
+retrying. Keep a timeout or abort signal for calls that must settle if the
+port disconnects.
+
+## Update subscriptions and shutdown
+
+A broadcast reaches each active subscription at most once. Removing a
+handler before its turn skips it. Adding or re-adding a handler takes effect
+on the next broadcast. Calling `close()` stops delivery immediately.
 
 ```js
 const unsubscribe = client.on("status", onStatus);
 
-// During teardown, either operation is safe to call more than once.
+// When the view is removed, detach just its subscription.
 unsubscribe();
+
+// When the whole client is finished, settle all remaining requests.
 client.close();
 ```
 
-`client.close()` only closes Hermes client state. It does not terminate a
-Worker, close a `MessagePort` or close a `BroadcastChannel`; the code that
-created those resources still owns them. See the
-[transport cleanup guide](./TRANSPORTS.md#cleanup) for the corresponding
-resource teardown.
+Pending calls resolve with `info.closed` even if transport teardown aborts
+them. Create a new client to resume sending. Your code still owns the
+[worker, port or channel](TRANSPORTS.md#cleanup).
 
-## Opt in to strict route payloads
+## Opt in to strict TypeScript checks
 
-The default client still permits an omitted `payload` for compatibility. To
-make no-payload, optional-payload and required-payload routes distinct at
-compile time, derive `StrictRoutes` from the handler map and select strict mode:
+The default client continues to accept omitted payloads. To require them
+by route, enable `strictNullChecks` and pass `"strict"` as the second type
+argument. The runtime transport stays the same.
 
 ```ts
-import { createHermesClient, type StrictRoutes } from "hermes-handler/client";
+import {
+  createHermesClient,
+  type HermesClientTransport,
+  type StrictRoutes,
+} from "hermes-handler/client";
+
+declare const transport: HermesClientTransport;
 
 const handlers = {
   ping: () => "pong" as const,
   list: (message: { payload?: { limit: number } }) =>
     message.payload?.limit ?? 10,
   save: (message: { payload: { id: string } }) =>
-    ({ saved: message.payload.id }),
+    ({ ok: true, result: { saved: message.payload.id } }),
 };
 
 type Api = StrictRoutes<typeof handlers>;
@@ -72,25 +85,14 @@ const client = createHermesClient<Api, "strict">(transport);
 await client({ type: "ping" });
 await client({ type: "list" });
 await client({ type: "list", payload: { limit: 5 } });
-await client({ type: "save", payload: { id: "item-1" } });
+const reply = await client({ type: "save", payload: { id: "item-1" } });
+if (reply.ok) reply.result?.saved;
 
 // @ts-expect-error save requires a payload
 await client({ type: "save" });
-// @ts-expect-error ping does not accept a payload
+// @ts-expect-error ping takes no payload
 await client({ type: "ping", payload: 1 });
 ```
 
-`StrictRoutes` and the strict client mode are type-only additions. Existing
-`Routes`, `HermesClient`, and zero- or one-argument `createHermesClient` calls
-retain their current permissive behavior. See the
-[TypeScript guide](./TYPESCRIPT.md#require-payloads-by-route) for manually
-written route tables and normalized result inference.
-
-## Upgrade checklist
-
-1. If a Chrome client supplies `tabId`, verify that `tabs.sendMessage` is
-   available and handle its correlated error response.
-2. Call `client.close()` when the client is no longer used; close the underlying
-   Worker, port, or channel separately when your code owns it.
-3. Adopt `StrictRoutes` only where compile-time payload presence checks are
-   useful; no migration is required for existing permissive clients.
+See the [TypeScript guide](TYPESCRIPT.md#require-payloads-by-route) for
+manually written route tables and normalized result inference.

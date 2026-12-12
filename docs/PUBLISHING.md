@@ -4,8 +4,9 @@ HermesHandler is published to npm as `hermes-handler`.
 
 ## Release Checklist
 
-1. Confirm the approved version and set it in `package.json` and `CHANGELOG.md`
-   before packaging.
+1. Review the [migration guide](MIGRATION.md) against the Unreleased entries.
+   Confirm the approved version, then update the guide, `package.json` and
+   `CHANGELOG.md` before packaging.
 2. Install the locked dependencies with `corepack pnpm install --frozen-lockfile`.
 3. Run `corepack pnpm run verify` for a fresh build, tests and packaging checks.
    For messaging changes, follow the [browser setup](../CONTRIBUTING.md#browser-checks)
