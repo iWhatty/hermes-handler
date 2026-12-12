@@ -33,6 +33,29 @@ corepack pnpm pack --dry-run
 
 `dist/` is generated output. Do not edit or commit it.
 
+## Browser checks
+
+For changes to messaging or transfers, run the browser smoke test separately.
+It builds the package and checks request delivery, buffer transfer in both
+directions, broadcasts and shutdown in a real browser. Playwright intercepts
+the fixture requests locally. The default `verify` command needs no browser.
+
+Install the Chromium binary once, then run the test.
+
+```sh
+corepack pnpm exec playwright-core install chromium
+corepack pnpm run test:browser
+```
+
+To use an existing Chromium or Edge installation, set `HERMES_BROWSER` to the
+absolute path of its executable and skip the Chromium download. For the full
+matrix, install the other engines and name them on the command line.
+
+```sh
+corepack pnpm exec playwright-core install firefox webkit
+corepack pnpm run test:browser chromium firefox webkit
+```
+
 ## Contribution expectations
 
 - Keep the runtime dependency-free unless maintainers explicitly approve a dependency.

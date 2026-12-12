@@ -11,18 +11,16 @@ const output = document.querySelector("#result");
 const check = (condition, message) => {
     if (!condition) throw new Error(message);
 };
-const waitForTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 try {
     const channel = new MessageChannel();
+    let replyBuffer;
     const router = new HermesHandler({
         sum: (message) => message.payload.left + message.payload.right,
         transfer: (message, ctx) => {
-            const source = new Uint8Array(message.payload.buffer);
-            const buffer = new Uint8Array(source.length);
-            buffer.set(source);
-            ctx.transfer(buffer.buffer);
-            return { buffer: buffer.buffer };
+            replyBuffer = message.payload.buffer;
+            ctx.transfer(replyBuffer);
+            return { buffer: replyBuffer };
         },
     });
     const stop = servePostMessage(router, channel.port1);
@@ -44,25 +42,17 @@ try {
     check(
         transferResponse.ok &&
         transferResponse.result.buffer instanceof ArrayBuffer &&
-        transferResponse.result.buffer.byteLength === 5,
-        "response ArrayBuffer was not transferred",
+        new Uint8Array(transferResponse.result.buffer).join() === "3,1,4,1,5",
+        "returned ArrayBuffer contents changed",
     );
+    check(replyBuffer.byteLength === 0, "response ArrayBuffer was copied");
 
-    const notices = [];
-    let resolveNotice;
-    const noticeReceived = new Promise((resolve) => { resolveNotice = resolve; });
-    const off = dispatch.on("notice", (payload) => {
-        notices.push(payload);
-        resolveNotice(payload);
+    const notice = await new Promise((resolve) => {
+        dispatch.on("notice", resolve);
+        channel.port1.postMessage({ type: "notice", payload: { source: "browser" } });
     });
-    channel.port1.postMessage({ type: "notice", payload: { source: "browser" } });
-    await Promise.race([
-        noticeReceived,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("broadcast timed out")), 500)),
-    ]);
-    check(notices.length === 1 && notices[0].source === "browser", "broadcast was not received");
+    check(notice.source === "browser", "unexpected broadcast");
 
-    off();
     dispatch.close();
     stop();
     channel.port1.close();
