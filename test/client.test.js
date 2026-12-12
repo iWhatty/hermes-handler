@@ -440,6 +440,35 @@ describe("createHermesClient", () => {
         dispatch.close();
     });
 
+    it.each(["type", "payload", "timeoutMs", "signal", "transfer"])(
+        "stops cleanly when the %s request getter closes the client",
+        async (field) => {
+            const send = vi.fn();
+            let unsubscribeCalls = 0;
+            let dispatch;
+            const request = { type: "ping" };
+            Object.defineProperty(request, field, {
+                get: () => {
+                    dispatch.close();
+                    return field === "type" ? "ping" : undefined;
+                },
+            });
+            dispatch = createHermesClient({
+                send,
+                subscribe: () => () => { unsubscribeCalls += 1; },
+                defaultTimeoutMs: 0,
+            });
+
+            await expect(dispatch(request)).resolves.toEqual({
+                ok: false,
+                error: "Hermes client: client is closed",
+                info: { closed: true },
+            });
+            expect(send).not.toHaveBeenCalled();
+            expect(unsubscribeCalls).toBe(1);
+        },
+    );
+
     it.each(["10", Symbol("timeout")])(
         "rejects malformed per-call timeout value %s before sending",
         async (timeoutMs) => {
@@ -563,6 +592,29 @@ describe("createHermesClient", () => {
             info: { type: "echo" },
         });
         expect(send).not.toHaveBeenCalled();
+    });
+
+    it("returns a closed response when idGen closes the client", async () => {
+        const send = vi.fn();
+        let unsubscribeCalls = 0;
+        let dispatch;
+        dispatch = createHermesClient({
+            send,
+            subscribe: () => () => { unsubscribeCalls += 1; },
+            defaultTimeoutMs: 0,
+            idGen: () => {
+                dispatch.close();
+                return "closed-during-id-generation";
+            },
+        });
+
+        await expect(dispatch({ type: "ping" })).resolves.toEqual({
+            ok: false,
+            error: "Hermes client: client is closed",
+            info: { closed: true },
+        });
+        expect(send).not.toHaveBeenCalled();
+        expect(unsubscribeCalls).toBe(1);
     });
 
     it("contains an idGen throw whose reason cannot be stringified", async () => {

@@ -160,11 +160,16 @@ export function createHermesClient(opts) {
             request = req || /** @type {HermesClientRequest} */ ({});
             type = request.type;
         } catch (err) {
+            if (closed) return Promise.resolve(closedResponse());
             return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
                 ok: false,
                 error: `Hermes client: request fields could not be read (${toErrorString(err)})`,
             }));
         }
+
+        // Request accessors are user code and may close the client
+        // reentrantly. Stop before validating or reading any more fields.
+        if (closed) return Promise.resolve(closedResponse());
 
         if (typeof type !== "string" || type.length === 0) {
             return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
@@ -183,11 +188,14 @@ export function createHermesClient(opts) {
             signal = request.signal;
             transfer = request.transfer;
         } catch (err) {
+            if (closed) return Promise.resolve(closedResponse());
             return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
                 ok: false,
                 error: `Hermes client: request fields could not be read (${toErrorString(err)})`,
             }));
         }
+
+        if (closed) return Promise.resolve(closedResponse());
 
         if (timeoutMs != null && typeof timeoutMs !== "number") {
             return Promise.resolve(/** @type {HermesClientResponse<any>} */ ({
@@ -200,12 +208,23 @@ export function createHermesClient(opts) {
             try {
                 requestId = idGen();
             } catch (err) {
+                if (closed) {
+                    resolve(closedResponse());
+                    return;
+                }
                 const message = toErrorString(err);
                 resolve({
                     ok: false,
                     error: `Hermes client: requestId generation failed (${message})`,
                     info: { type },
                 });
+                return;
+            }
+
+            // idGen is user code and may close the client before this
+            // request has been published to pending.
+            if (closed) {
+                resolve(closedResponse());
                 return;
             }
 
