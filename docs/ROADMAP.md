@@ -6,11 +6,10 @@ published subpaths stable for existing applications.
 
 ## Release readiness
 
-The next release is a **proposed minor update** after 1.3.1. It adds opt-in
-strict client types and includes fixes for Chrome reply handling, broadcast
-delivery, shutdown and worker transfers. The wire envelope, listener defaults
+Version 1.4.0 adds opt-in strict client types and fixes Chrome reply handling,
+broadcast delivery, shutdown and worker transfers. The wire envelope, listener defaults
 and permissive client types stay the same. Review the [migration guide](MIGRATION.md)
-and [unreleased changes](../CHANGELOG.md#unreleased) before upgrading.
+and [changelog](../CHANGELOG.md) before upgrading.
 
 - Dispatch stops accepting `ctx.transfer()` calls before abort listeners run.
   Keep checking that only the intended buffer moves in Node and browser workers.

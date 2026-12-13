@@ -1,8 +1,8 @@
-# Upgrading from 1.3.1
+# Upgrading from 1.3.0 to 1.4.0
 
-These changes are unreleased. If you use Chrome messaging
-or change subscriptions while handling an event, review those sections
-before upgrading. The stricter TypeScript checks are optional.
+Review Chrome message routing, transfer timing, subscriptions and batch
+registration before upgrading. The stricter TypeScript checks are optional.
+The request and response envelopes stay the same.
 
 ## Choose the Chrome destination
 
@@ -65,8 +65,10 @@ unsubscribe();
 client.close();
 ```
 
-Pending calls resolve with `info.closed` even if transport teardown aborts
-them. Create a new client to resume sending. Your code still owns the
+Closing a client during request setup prevents the send and settles the
+call even with timeouts disabled. Pending calls resolve with `info.closed`
+even if transport teardown aborts them. Create a new client to resume
+sending. Your code still owns the
 [worker, port or channel](TRANSPORTS.md#cleanup).
 
 ## Register routes together

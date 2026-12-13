@@ -2,24 +2,30 @@
 
 What changed for people using the package, per release. Entries before 1.1.0 were reconstructed from git history.
 
-## Unreleased
+## 1.4.0
 
-- `ctx.transfer()` now ignores calls during or after dispatch cleanup, so an abort listener can no longer detach an unrelated buffer with the reply.
-- Clients using `postMessageTransport(self)` inside a Web Worker can now send requests and transfer buffers to the main thread.
-- Pending calls now keep their closed-client error if transport cleanup aborts them during `close()`.
-- `servePostMessage` now tries to return a correlated error when a reply cannot be cloned or transferred.
-- **Behaviour change:** Chrome replies with a missing or incorrect request ID now fail the original call. Direct replies to fire-and-forget sends no longer trigger subscribers.
-- TypeScript clients can opt into per-route payload checks and normalized result inference with `createHermesClient<StrictRoutes<typeof handlers>, "strict">(transport)`. Existing calls keep their current types.
-- The Chrome transport can subscribe again after listener setup or teardown fails, without delivering messages to a failed subscriber.
-- **Behaviour change:** Broadcasts skip handlers removed during delivery and stop on `close()`. New or re-added subscriptions start with the next broadcast.
-- Response normalization now reads each handler result field once, so getters that return a value only on the first read work reliably.
-- **Behaviour change:** Requests with a `tabId` now fail if `tabs.sendMessage` is unavailable. They previously went to `runtime.sendMessage` instead.
-- Chrome requests report send failures even when the rejection reason cannot be converted to text.
+See the [upgrade guide from 1.3.0](docs/MIGRATION.md) for examples.
+
+### New in TypeScript
+
+- Opt into per-route payload checks and normalized result inference with `createHermesClient<StrictRoutes<typeof handlers>, "strict">(transport)`. Existing clients keep their current types.
+
+### Behaviour changes
+
+- Chrome requests with a `tabId` now fail if `tabs.sendMessage` is unavailable. They previously went to `runtime.sendMessage` instead.
+- Chrome replies with a missing or incorrect request ID now fail the original call. Direct replies to fire-and-forget sends no longer trigger subscribers.
+- Broadcasts skip handlers removed during delivery and stop on `close()`. New or re-added subscriptions start with the next broadcast.
 - `registerMany()` leaves existing routes unchanged when any entry fails validation.
+- `ctx.transfer()` ignores calls once dispatch cleanup begins, so an abort listener can no longer detach an unrelated buffer with the reply.
 
-## 1.3.1 — 2026-12-12
+### Fixes
 
-- Closing a client during request setup now stops the send and settles the request even when timeouts are disabled.
+- Closing a client during request setup stops the send and settles the request even when timeouts are disabled. Pending calls keep their closed-client error if cleanup aborts them.
+- Clients using `postMessageTransport(self)` inside a Web Worker can send requests and transfer buffers to the main thread.
+- `servePostMessage` tries to return a correlated error when a reply cannot be cloned or transferred.
+- The Chrome transport can subscribe again after listener setup or teardown fails, without delivering messages to a failed subscriber.
+- Chrome requests report send failures even when the rejection reason cannot be converted to text.
+- Response normalization reads each handler result field once, so getters that return a value only on the first read work reliably.
 
 ## 1.3.0 — 2026-11-21
 
