@@ -58,20 +58,24 @@ describe("HermesHandler middleware", () => {
         expect(handler).not.toHaveBeenCalled();
     });
 
-    it("collects valid transferables lazily across repeated context calls", async () => {
+    it("accepts transfers from middleware after the handler sends its reply", async () => {
         const first = new ArrayBuffer(8);
         const second = new ArrayBuffer(16);
         const hermes = new HermesHandler({
             ping: (_message, ctx) => {
                 ctx.transfer(null, first);
-                ctx.transfer(undefined, second);
-                return "done";
+                ctx.send({ ok: true, result: { first, second } });
             },
+        });
+        hermes.use(async (_msg, ctx, next) => {
+            const response = await next();
+            ctx.transfer(undefined, second);
+            return response;
         });
 
         const response = await hermes.dispatch({ type: "ping" });
 
-        expect(response).toEqual({ ok: true, result: "done" });
+        expect(response).toEqual({ ok: true, result: { first, second } });
         expect(getTransferList(response)).toEqual([first, second]);
     });
 

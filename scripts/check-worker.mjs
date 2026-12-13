@@ -29,6 +29,8 @@ if (isMainThread) {
 } else {
     const port = workerData;
     let sent;
+    let lateReply;
+    let lateUnrelated;
     servePostMessage(new HermesHandler({
         increment({ payload }, ctx) {
             new Uint8Array(payload)[0]++;
@@ -37,6 +39,24 @@ if (isMainThread) {
             return { ok: true, result: payload };
         },
         remaining: () => ({ ok: true, result: sent.byteLength }),
+        lateTransfer({ payload }, ctx) {
+            lateReply = new ArrayBuffer(8);
+            lateUnrelated = undefined;
+            ctx.transfer(lateReply);
+            const addLateTransfer = () => {
+                lateUnrelated = new ArrayBuffer(32);
+                ctx.transfer(lateUnrelated);
+            };
+            ctx.signal.addEventListener("abort", payload?.queued ? () => queueMicrotask(addLateTransfer) : addLateTransfer);
+            return { ok: true, result: lateReply };
+        },
+        lateTransferStatus: () => ({
+            ok: true,
+            result: {
+                reply: lateReply?.byteLength,
+                unrelated: lateUnrelated?.byteLength,
+            },
+        }),
         wait: () => {
             port.postMessage({ type: "started" });
             return new Promise(() => {});
@@ -51,6 +71,16 @@ async function checkWorker(dispatch, worker) {
     assert.equal(reply.ok, true);
     assert.deepEqual(new Uint8Array(reply.result), Uint8Array.of(42));
     assert.deepEqual(await dispatch({ type: "remaining" }), { ok: true, result: 0 });
+
+    for (const queued of [false, true]) {
+        const late = await dispatch({ type: "lateTransfer", payload: { queued } });
+        assert.equal(late.ok, true);
+        assert.equal(late.result.byteLength, 8);
+        assert.deepEqual(await dispatch({ type: "lateTransferStatus" }), {
+            ok: true,
+            result: { reply: 0, unrelated: 32 },
+        }, "late transfer detached unrelated data");
+    }
 
     // Terminate only after the worker confirms it has an unanswered request.
     const started = new Promise(resolve => dispatch.on("started", resolve));

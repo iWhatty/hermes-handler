@@ -50,7 +50,7 @@ import { setTransferList } from "./internal/transfer.js";
  *   structured-cloned. Honored by transfer-capable serving glue
  *   (`servePostMessage`); read via `getTransferList(envelope)` for
  *   hand-rolled transports; harmless elsewhere. Cumulative across calls
- *   within one dispatch.
+ *   until dispatch cleanup starts. Later calls are ignored.
  */
 
 
@@ -590,6 +590,8 @@ export class HermesHandler {
             // internal/transfer.js — and is registered against the final
             // envelope just before _dispatch returns.
             transfer: (/** @type {Transferable[]} */ ...items) => {
+                // Abort listeners may run synchronously during final cleanup.
+                if (finished) return;
                 for (const item of items) {
                     if (item != null) (transferables ??= []).push(item);
                 }

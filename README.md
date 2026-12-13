@@ -382,7 +382,9 @@ Mechanics:
   *outside* the frozen envelope (WeakMap keyed by envelope identity, so
   the wire payload is byte-identical for consumers that ignore it).
   `servePostMessage` reads it automatically; hand-rolled glue can use
-  `getTransferList(envelope)` from the root export.
+  `getTransferList(envelope)` from the root export. Declare transfers in
+  the handler or middleware before dispatch finishes. Calls from cleanup
+  abort listeners or later work are ignored.
 - **Transports that can't transfer** (`chrome-runtime`,
   `broadcast-channel`) ignore the list — payloads still arrive, via
   copy. No behavioural fork in your code.

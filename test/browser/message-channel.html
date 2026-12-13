@@ -106,6 +106,26 @@ try {
             "worker response buffer contents changed",
         );
 
+        for (const queued of [false, true]) {
+            const lateTransfer = await workerDispatch({
+                type: "lateTransfer",
+                payload: { queued },
+            });
+            check(
+                lateTransfer.ok &&
+                lateTransfer.result.buffer instanceof ArrayBuffer &&
+                lateTransfer.result.buffer.byteLength === 8,
+                "late transfer reply was not delivered",
+            );
+            const lateStatus = await workerDispatch({ type: "lateTransferStatus" });
+            check(
+                lateStatus.ok &&
+                lateStatus.result.reply === 0 &&
+                lateStatus.result.unrelated === 32,
+                "late transfer detached unrelated data",
+            );
+        }
+
         // The worker can check detachment only after sending its reply.
         const ready = new Promise(resolve => workerDispatch.on("worker.ready", resolve));
         const pendingWorkerRequest = workerDispatch({ type: "pending", timeoutMs: 0 });

@@ -4,6 +4,7 @@ What changed for people using the package, per release. Entries before 1.1.0 wer
 
 ## Unreleased
 
+- `ctx.transfer()` now ignores calls during or after dispatch cleanup, so an abort listener can no longer detach an unrelated buffer with the reply.
 - Clients using `postMessageTransport(self)` inside a Web Worker can now send requests and transfer buffers to the main thread.
 - Pending calls now keep their closed-client error if transport cleanup aborts them during `close()`.
 - `servePostMessage` now tries to return a correlated error when a reply cannot be cloned or transferred.

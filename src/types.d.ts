@@ -70,7 +70,8 @@ export type HermesContext = {
      * caller instead of being structured-cloned. Honored by
      * transfer-capable serving glue (`servePostMessage`); readable via
      * `getTransferList(envelope)` for hand-rolled transports. Cumulative
-     * across calls within one dispatch.
+     * across calls until dispatch cleanup starts. Calls from abort
+     * listeners during cleanup or from later work are ignored.
      */
     transfer: (...transferables: Transferable[]) => void;
 };

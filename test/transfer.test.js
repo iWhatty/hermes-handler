@@ -217,6 +217,45 @@ describe("ctx.transfer (router)", () => {
         expect(getTransferList(res)).toEqual([a, b]);
     });
 
+    it("ignores transfers requested by abort listeners after completion", async () => {
+        const replyBuffer = new ArrayBuffer(8);
+        const onAbort = vi.fn(ctx => ctx.transfer(new ArrayBuffer(32)));
+        const hermes = new HermesHandler({
+            compute: (_msg, ctx) => {
+                ctx.transfer(replyBuffer);
+                ctx.signal.addEventListener("abort", () => onAbort(ctx));
+                return { ok: true, result: { data: replyBuffer } };
+            },
+        }, { logger: null });
+
+        const res = await hermes.dispatch({ type: "compute" });
+
+        expect(onAbort).toHaveBeenCalledOnce();
+        expect(getTransferList(res)).toEqual([replyBuffer]);
+    });
+
+    it("ignores queued transfers after a handler timeout", async () => {
+        const replyBuffer = new ArrayBuffer(8);
+        const lateBuffer = new ArrayBuffer(32);
+        let releaseHandler;
+        const handlerGate = new Promise((resolve) => { releaseHandler = resolve; });
+        let work;
+        const hermes = new HermesHandler({
+            compute: (_msg, ctx) => {
+                ctx.transfer(replyBuffer);
+                work = handlerGate.then(() => ctx.transfer(lateBuffer));
+                return work;
+            },
+        }, { logger: null, timeoutMs: 5 });
+
+        const res = await hermes.dispatch({ type: "compute" });
+        releaseHandler();
+        await work;
+
+        expect(res).toMatchObject({ ok: false, error: expect.stringContaining("timed out") });
+        expect(getTransferList(res)).toEqual([replyBuffer]);
+    });
+
     it("leaves envelopes without ctx.transfer unregistered", async () => {
         const hermes = new HermesHandler({ plain: () => 1 }, { logger: null });
         const res = await hermes.dispatch({ type: "plain", requestId: "r1" });
