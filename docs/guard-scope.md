@@ -4,9 +4,20 @@ The guard was published in 1.2.0 (2026-11-21). WebRadar, SpellBolt, and
 Helios completed their supported browser pilots. The WebRadar migration then
 led to 1.3.0: rules as a function so unused boundaries tree-shake, start-up
 validation of sender kinds with an optional `pages` list, `classify` returned
-from `createGuard`, and typed gate refusals (see CHANGELOG). Consumer adoption
-is a separate step. The rest of this document is the original scope and the
-1.2.0 handoff record.
+from `createGuard`, and typed gate refusals (see CHANGELOG). This document
+records the original scope, the 1.2.0 pilots and the follow-up checks.
+
+## 1.2.0 adoption checks
+
+On November 21, 2026, each extension ran in a separate browser profile with
+the registry package. All 32 installed package files matched the verified
+1.2.0 archive. The results below apply to the listed consumer revisions.
+
+| Consumer revision | Verified behaviour |
+| --- | --- |
+| WebRadar `ee838e4` | The native popup had no `sender.tab`. Console session reads and writes succeeded with an explicit valid tab ID. Missing or malformed IDs received no reply. |
+| Helios `8f52e39b` | The browser, background messaging and content plan checks passed. A request from an extension page reached the background handler, and the fixture tab completed its content plan. |
+| SpellBolt `d964cf51` | All seven Chromium cases passed. Sender refusal took precedence over the feature gate, invalid payloads retained their request IDs, and a held stream disconnected without sending data. |
 
 ## Candidate verification and browser handoff
 
@@ -66,7 +77,7 @@ Firefox, and Firefox Lab package checks passed. The pilot artifacts include
 `helios-main-candidate-receipt.json`, `helios-web-lab-freshness.json`,
 `helios-web-lab-selftest.json`, and `helios-offline-contracts.log`.
 
-### Release approval
+### Pre-release verification
 
 The release recheck passed all 316 tests, the source and package-consumer
 type checks, lint, documentation links, both example checks, and the package
@@ -79,13 +90,9 @@ blockers.
 
 A fresh pack contained the same 32 files. The only payload differences were
 LF versus CRLF line endings in `dist/guard.js` and
-`dist/transports/chrome-runtime.js`. Keep the verified tarball and checksum
-together. Recheck GitHub `main` and npm before release, then follow the
-[publishing checklist](PUBLISHING.md) with the archive identified above. Get
-explicit approval before pushing any commit or publishing that archive.
-
-The local Helios tarball pin is for the pilot. Consumer adoption can use the
-registry version once it exists.
+`dist/transports/chrome-runtime.js`. The adoption checks above used the
+published package. For the current release procedure, see the
+[publishing checklist](PUBLISHING.md).
 
 ## Summary
 
@@ -101,10 +108,6 @@ It is additive, so it ships as a minor release (1.2.0) under the roadmap's
 release boundaries (`docs/ROADMAP.md`, "Release Boundaries"). No existing export
 or default changes. Measured cost is 0.6 KB gzip in a content script and
 1.0 KB gzip for all three exports.
-
-Recommended adoption order: WebRadar, then Helios, then SpellBolt. SpellBolt
-has since completed its Hermes `0.0.3` to `1.1.1` upgrade. See the candidate
-verification above for current pilot status.
 
 No `broadcastToTabs` helper. See "Left out".
 
