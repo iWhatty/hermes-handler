@@ -66,6 +66,42 @@ transport.send({ type: "telemetry.record", payload: event });
 
 The receiving handler must still return a value or call `ctx.send()` so its own lifecycle settles cleanly. The serving adapter suppresses the reply when the inbound message has no request ID.
 
+### Two-way calls on one MessagePort
+
+When both peers initiate calls, their request IDs can overlap. Without
+filtering, a client can mistake an incoming request for a malformed reply.
+Use the same label on the initiating client and the **opposite** server.
+The request and its reply both carry that label.
+
+```js
+import { HermesHandler, createHermesClient } from "hermes-handler";
+import { postMessageTransport, servePostMessage } from "hermes-handler/transports/postmessage";
+
+const { port1, port2 } = new MessageChannel();
+const fromA = { outbound: { initiator: "A" }, inbound: { initiator: "A" } };
+const fromB = { outbound: { initiator: "B" }, inbound: { initiator: "B" } };
+
+const stopA = servePostMessage(new HermesHandler({ ping: () => "A" }), port1, fromB);
+const stopB = servePostMessage(new HermesHandler({ ping: () => "B" }), port2, fromA);
+const clientA = createHermesClient(postMessageTransport(port1, fromA));
+const clientB = createHermesClient(postMessageTransport(port2, fromB));
+
+try {
+  const replies = await Promise.all([clientA({ type: "ping" }), clientB({ type: "ping" })]);
+  console.log(replies); // [{ ok: true, result: "B" }, { ok: true, result: "A" }]
+} finally {
+  clientA.close();
+  clientB.close();
+  stopA();
+  stopB();
+  port1.close();
+  port2.close();
+}
+```
+
+Labels only route messages. Authenticate peers separately where required.
+Keep request IDs unique among concurrent calls from each client.
+
 ### Window and iframe boundary
 
 The current `postMessageTransport` accepts one object for both sending and listening. Browser parent/child messaging uses different objects: messages are sent to the remote window but received on the local window. Do not pass `parent`, `top`, or an iframe's `contentWindow` directly to this adapter.

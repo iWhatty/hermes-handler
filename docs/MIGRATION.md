@@ -28,6 +28,19 @@ mismatched ID now fails the originating call. Direct replies to sends
 without a request ID are ignored. Send broadcasts separately so listeners
 receive them through `runtime.onMessage`.
 
+## Declare transfers before cleanup
+
+Call `ctx.transfer(buffer)` while preparing the reply in a handler or
+middleware. Once dispatch starts cleanup, further calls are ignored. This
+includes calls from the router's abort listeners and work that continues
+after dispatch has timed out. Earlier transfers still apply, so only
+register buffers you intend to give up.
+
+Workers can now initiate requests with `postMessageTransport(self)`. If
+both sides initiate requests on the same channel, use separate direction
+labels or ports to avoid confusing a request with a reply that has the same
+ID. See [two-way calls on one MessagePort](TRANSPORTS.md#two-way-calls-on-one-messageport).
+
 ## Handle failed transfers
 
 When a response cannot be cloned or transferred, `servePostMessage` makes
@@ -55,6 +68,12 @@ client.close();
 Pending calls resolve with `info.closed` even if transport teardown aborts
 them. Create a new client to resume sending. Your code still owns the
 [worker, port or channel](TRANSPORTS.md#cleanup).
+
+## Register routes together
+
+If any entry in `registerMany()` fails validation, the whole batch is
+rejected and existing routes stay unchanged. Use individual `register()`
+calls if each valid entry should take effect independently.
 
 ## Opt in to strict TypeScript checks
 

@@ -136,6 +136,34 @@ describe("postMessageTransport", () => {
         }
     });
 
+    it("separates simultaneous calls with the same ID by initiator", async () => {
+        const { port1, port2 } = new MessageChannel();
+        const fromA = { outbound: { initiator: "A" }, inbound: { initiator: "A" } };
+        const fromB = { outbound: { initiator: "B" }, inbound: { initiator: "B" } };
+        const idGen = () => "same-request-id";
+        const stopA = servePostMessage(new HermesHandler({ ping: () => "A" }), port1, fromB);
+        const stopB = servePostMessage(new HermesHandler({ ping: () => "B" }), port2, fromA);
+        const clientA = createHermesClient({ ...postMessageTransport(port1, fromA), idGen });
+        const clientB = createHermesClient({ ...postMessageTransport(port2, fromB), idGen });
+
+        try {
+            await expect(Promise.all([
+                clientA({ type: "ping" }),
+                clientB({ type: "ping" }),
+            ])).resolves.toEqual([
+                { ok: true, result: "B" },
+                { ok: true, result: "A" },
+            ]);
+        } finally {
+            clientA.close();
+            clientB.close();
+            stopA();
+            stopB();
+            port1.close();
+            port2.close();
+        }
+    });
+
     it("integrates with createHermesClient + HermesHandler over a fake port pair", async () => {
         const clientPort = makeFakePort();
         const serverPort = makeFakePort();
