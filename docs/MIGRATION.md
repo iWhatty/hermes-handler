@@ -1,4 +1,4 @@
-# Upgrading from 1.3.0 to 1.4.0
+# Upgrading from 1.3.1 to 1.4.0
 
 Review Chrome message routing, transfer timing, subscriptions and batch
 registration before upgrading. The stricter TypeScript checks are optional.
@@ -65,11 +65,15 @@ unsubscribe();
 client.close();
 ```
 
-Closing a client during request setup prevents the send and settles the
-call even with timeouts disabled. Pending calls resolve with `info.closed`
-even if transport teardown aborts them. Create a new client to resume
-sending. Your code still owns the
-[worker, port or channel](TRANSPORTS.md#cleanup).
+In 1.4.0, if transport cleanup aborts a pending request during `close()`,
+the request resolves with `info.closed === true`. If your application
+distinguishes shutdown from cancellation, handle this case separately
+from `info.aborted`. Create a new client to resume sending. Your code
+still owns the [worker, port or channel](TRANSPORTS.md#cleanup).
+
+If you're upgrading directly from 1.3.0, you also get the 1.3.1 fix for
+request setup. Closing the client during setup prevents the send and
+settles the call even with timeouts disabled.
 
 ## Register routes together
 

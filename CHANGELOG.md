@@ -4,7 +4,7 @@ What changed for people using the package, per release. Entries before 1.1.0 wer
 
 ## 1.4.0
 
-See the [upgrade guide from 1.3.0](docs/MIGRATION.md) for examples.
+See the [upgrade guide from 1.3.1](docs/MIGRATION.md) for examples.
 
 ### New in TypeScript
 
@@ -20,12 +20,16 @@ See the [upgrade guide from 1.3.0](docs/MIGRATION.md) for examples.
 
 ### Fixes
 
-- Closing a client during request setup stops the send and settles the request even when timeouts are disabled. Pending calls keep their closed-client error if cleanup aborts them.
+- Pending calls now resolve with `info.closed` even if transport cleanup aborts them during `close()`.
 - Clients using `postMessageTransport(self)` inside a Web Worker can send requests and transfer buffers to the main thread.
 - `servePostMessage` tries to return a correlated error when a reply cannot be cloned or transferred.
 - The Chrome transport can subscribe again after listener setup or teardown fails, without delivering messages to a failed subscriber.
 - Chrome requests report send failures even when the rejection reason cannot be converted to text.
 - Response normalization reads each handler result field once, so getters that return a value only on the first read work reliably.
+
+## 1.3.1 — 2026-12-13
+
+- Closing a client during request setup stops the send and settles the request even when timeouts are disabled.
 
 ## 1.3.0 — 2026-11-21
 
